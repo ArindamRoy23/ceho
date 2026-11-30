@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --color-canvas: #f6f4f1;
+  --color-surface: #ffffff;
+  --color-ink: #2d2d2c;
+  --color-muted: #5f646f;
+  --color-quiet: #e6e3df;
+  --color-rule: #878785;
+  --color-pressed: #dcdad7;
+  --color-action: #2957df;
+  --color-action-tint: #e9f1ff;
+  --color-danger: #c0434e;
+  --color-danger-tint: #fbecee;
+  --color-success: #0e6e47;
+  --color-success-tint: #e6f4ee;
+  --color-warning: #7a5200;
+  --color-warning-tint: #fff4d6;
+
+  --color-tag-sky: #5bb8f5;
+  --color-tag-teal: #4fd1c5;
+  --color-tag-amber: #f6c445;
+  --color-tag-rose: #f08a9b;
+  --color-tag-violet: #a48cf0;
+  --color-tag-lime: #9bd16a;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    font-weight: 400;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-action;
+  }
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.live-pulse {
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
