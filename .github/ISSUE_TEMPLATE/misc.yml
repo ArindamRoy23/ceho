@@ -1,0 +1,80 @@
+name: Misc
+description: Spikes, research and anything that fits no other type
+title: '[Misc]: '
+labels:
+- misc
+body:
+- type: markdown
+  attributes:
+    value: '**Misc**: use only if Feature, Bug and Chore do not fit. Fill this in before writing code.
+      In required fields, write "None" if nothing applies.'
+- type: dropdown
+  id: kind
+  attributes:
+    label: Kind
+    options:
+    - Spike / research
+    - Documentation
+    - Discussion / decision
+    - Other
+  validations:
+    required: true
+- type: textarea
+  id: why
+  attributes:
+    label: Why not another type?
+    description: One line. This helps spot categories you may be missing.
+  validations:
+    required: true
+- type: textarea
+  id: goal
+  attributes:
+    label: Goal and context
+    description: What you want to achieve or find out, and why.
+  validations:
+    required: true
+- type: textarea
+  id: scope
+  attributes:
+    label: Scope
+    description: What will change, and what will deliberately not change.
+    value: "In scope:\n- \n\nOut of scope:\n- \n"
+  validations:
+    required: true
+- type: textarea
+  id: deliverable
+  attributes:
+    label: Deliverable
+    description: 'What exists when done: doc, decision, prototype, follow-up issues.'
+  validations:
+    required: true
+- type: input
+  id: timebox
+  attributes:
+    label: Timebox
+    description: Maximum effort before you stop and reassess.
+    placeholder: 2 days
+  validations:
+    required: true
+- type: textarea
+  id: dependencies
+  attributes:
+    label: Dependencies and open questions
+    description: Blocking issues, external services, undecided points. Resolve blockers before coding.
+  validations:
+    required: false
+- type: textarea
+  id: acceptance
+  attributes:
+    label: Acceptance criteria
+    description: How a reviewer knows this is done.
+    value: "- [ ] \n- [ ] \n"
+  validations:
+    required: true
+- type: textarea
+  id: verification
+  attributes:
+    label: Verification
+    description: How the result will be checked or reviewed.
+  validations:
+    required: false

@@ -1,0 +1,69 @@
+name: Chore
+description: Maintenance with no intended product behavior change
+title: '[Chore]: '
+labels:
+- chore
+body:
+- type: markdown
+  attributes:
+    value: '**Chore**: refactor, dependency upgrade, CI, tooling or cleanup. If product behavior changes
+      on purpose, use Feature or Bug. Fill this in before writing code. In required fields, write "None"
+      if nothing applies.'
+- type: textarea
+  id: motivation
+  attributes:
+    label: Motivation
+    description: Why do this, and why now?
+  validations:
+    required: true
+- type: textarea
+  id: change
+  attributes:
+    label: Proposed change
+    description: What you will do, and the components or files affected.
+  validations:
+    required: true
+- type: textarea
+  id: scope
+  attributes:
+    label: Scope
+    description: What will change, and what will deliberately not change.
+    value: "In scope:\n- \n\nOut of scope:\n- \n"
+  validations:
+    required: true
+- type: textarea
+  id: invariants
+  attributes:
+    label: Must not change
+    description: Behavior, APIs, data or performance that must stay the same.
+  validations:
+    required: true
+- type: textarea
+  id: risks
+  attributes:
+    label: Risks and rollback
+    description: Breaking changes, migration steps, effect on other devs or CI, how to revert.
+  validations:
+    required: true
+- type: textarea
+  id: dependencies
+  attributes:
+    label: Dependencies and open questions
+    description: Blocking issues, external services, undecided points. Resolve blockers before coding.
+  validations:
+    required: false
+- type: textarea
+  id: acceptance
+  attributes:
+    label: Acceptance criteria
+    description: Observable pass/fail statements.
+    value: "- [ ] \n- [ ] \n"
+  validations:
+    required: true
+- type: textarea
+  id: verification
+  attributes:
+    label: Verification
+    description: 'How you will prove it works and nothing regressed: tests, commands, before/after numbers.'
+  validations:
+    required: true

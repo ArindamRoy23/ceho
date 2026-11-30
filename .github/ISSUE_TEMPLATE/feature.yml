@@ -1,0 +1,79 @@
+name: Feature
+description: New or changed behavior
+title: '[Feature]: '
+labels:
+- feature
+body:
+- type: markdown
+  attributes:
+    value: '**Feature**: new or changed behavior. Fill this in before writing code. In required fields,
+      write "None" if nothing applies.'
+- type: textarea
+  id: problem
+  attributes:
+    label: Problem
+    description: Who needs this and why? Describe the problem, not the solution.
+  validations:
+    required: true
+- type: textarea
+  id: behavior
+  attributes:
+    label: Behavior
+    description: What happens, from the user or caller point of view. Include failure behavior.
+    placeholder: Given ... when ... then ...
+  validations:
+    required: true
+- type: textarea
+  id: scope
+  attributes:
+    label: Scope
+    description: What will change, and what will deliberately not change.
+    value: "In scope:\n- \n\nOut of scope:\n- \n"
+  validations:
+    required: true
+- type: textarea
+  id: approach
+  attributes:
+    label: Implementation approach
+    description: Components or files affected, main logic, and alternatives you rejected.
+  validations:
+    required: true
+- type: textarea
+  id: contracts
+  attributes:
+    label: Interface and data changes
+    description: APIs, schemas, migrations, config, env vars, events, permissions.
+    placeholder: None
+  validations:
+    required: true
+- type: textarea
+  id: rollout
+  attributes:
+    label: Risks and rollout
+    description: Backward compatibility, security, performance, feature flag, logging, rollback.
+  validations:
+    required: true
+- type: textarea
+  id: dependencies
+  attributes:
+    label: Dependencies and open questions
+    description: Blocking issues, external services, undecided points. Resolve blockers before coding.
+  validations:
+    required: false
+- type: textarea
+  id: acceptance
+  attributes:
+    label: Acceptance criteria
+    description: Observable pass/fail statements.
+    value: "- [ ] \n- [ ] \n"
+  validations:
+    required: true
+- type: textarea
+  id: tests
+  attributes:
+    label: Tests
+    description: Give input or setup, then the expected result. Note the level (unit, integration, e2e,
+      manual).
+    value: "Positive cases:\n- \n\nNegative cases:\n- \n\nEdge cases:\n- \n"
+  validations:
+    required: true

@@ -1,0 +1,109 @@
+name: bug_report
+description: Existing behavior is wrong
+title: '[Bug]: '
+labels:
+- bug
+body:
+- type: markdown
+  attributes:
+    value: '**Bug**: existing behavior differs from intended behavior. Fill this in before writing code.
+      In required fields, write "None" if nothing applies.'
+- type: textarea
+  id: actual
+  attributes:
+    label: Actual behavior
+    description: What happens now.
+  validations:
+    required: true
+- type: textarea
+  id: expected
+  attributes:
+    label: Expected behavior
+    description: What should happen, and the source (spec, docs, earlier behavior).
+  validations:
+    required: true
+- type: textarea
+  id: repro
+  attributes:
+    label: Steps to reproduce
+    description: If you cannot reproduce it, say so and list what you tried.
+    value: "1. \n2. \n3. \n"
+  validations:
+    required: true
+- type: textarea
+  id: environment
+  attributes:
+    label: Environment
+    description: Version or commit, environment, OS, browser, relevant config.
+  validations:
+    required: true
+- type: dropdown
+  id: severity
+  attributes:
+    label: Severity
+    options:
+    - S1 - outage, data loss or security
+    - S2 - major function broken, no workaround
+    - S3 - broken, workaround exists
+    - S4 - minor or cosmetic
+  validations:
+    required: true
+- type: textarea
+  id: evidence
+  attributes:
+    label: Evidence
+    description: Logs, stack traces, screenshots. Remove secrets and personal data.
+  validations:
+    required: false
+- type: textarea
+  id: cause
+  attributes:
+    label: Root cause
+    description: Mark it as confirmed or suspected. "Unknown" is fine at first; update before fixing.
+  validations:
+    required: true
+- type: textarea
+  id: fix
+  attributes:
+    label: Fix approach
+    description: Planned change, affected components, and any data repair needed.
+  validations:
+    required: true
+- type: textarea
+  id: scope
+  attributes:
+    label: Scope
+    description: What will change, and what will deliberately not change.
+    value: "In scope:\n- \n\nOut of scope:\n- \n"
+  validations:
+    required: true
+- type: textarea
+  id: risks
+  attributes:
+    label: Risks
+    description: What else could this fix break? How would you roll it back?
+  validations:
+    required: true
+- type: textarea
+  id: dependencies
+  attributes:
+    label: Dependencies and open questions
+    description: Blocking issues, external services, undecided points. Resolve blockers before coding.
+  validations:
+    required: false
+- type: textarea
+  id: acceptance
+  attributes:
+    label: Acceptance criteria
+    description: Include that the reproduction steps now give the expected behavior.
+    value: "- [ ] \n- [ ] \n"
+  validations:
+    required: true
+- type: textarea
+  id: tests
+  attributes:
+    label: Tests
+    description: The regression test should fail before the fix and pass after it.
+    value: "Regression test:\n- \n\nPositive cases:\n- \n\nNegative cases:\n- \n"
+  validations:
+    required: true
