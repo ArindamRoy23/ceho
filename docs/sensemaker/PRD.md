@@ -7,6 +7,7 @@
 - **Date:** 2026-11-28
 - **Home:** This directory. It is the whole product definition for Sensemaker.
 - **Hot product:** [CEHO product requirements](../CEHO_PRD.md), first version
+- **Design:** [Sensemaker high-level design](high-level-design.md)
 - **Source sketch:**
 
 ![Ceho Sensemaker sketch](CEHO-sensemaker.jpg)
@@ -192,8 +193,8 @@ A model swap is allowed when the eval set for that writer holds. The record shap
 
 These stay open because the product works either way:
 
-- The store engine. The requirement is durable claims, deletion by session and by tenant, a fingerprint of consumed events, and hybrid retrieval. A relational database may be used. It is not required by this PRD.
-- Where similarity is computed. An embedding column, an external index, or another ranking may satisfy Ask.
+- The store engine. The requirement is durable claims, deletion by session and by tenant, a fingerprint of consumed events, and hybrid retrieval. The [high-level design](high-level-design.md) uses PostgreSQL for those records and Qdrant for similarity.
+- Where similarity is computed. The high-level design puts text and audio embeddings in Qdrant. The quote stays in PostgreSQL for lexical match.
 - Which model sits behind each writer. Section 12 is the gate.
 - How the judges are assembled, beyond more than one judgment and a confidence that matches their agreement.
 
@@ -219,3 +220,12 @@ Sensemaker is extractable when all of the following are true:
 - Identity in those tests is a presented principal, not a lookup in the producer's account tables.
 
 Until that extraction, this directory remains the product definition. Implementation of Sensemaker, when it starts, follows this PRD in the Sensemaker repository or in a Sensemaker package, and does not extend the live-session design.
+
+---
+
+Future Features Scratchpad  
+
+- [ ] Talkback: Agent talks back 
+- [ ] In session targeted content (text, graphics, web, ..)
+- [ ] Per session timestamping similar to YT 
+- [ ] 
