@@ -1,0 +1,158 @@
+"""Process startup: logging first, Delibero's database only, no listen socket."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import pytest
+from delibero.config import INVALID_LOG_LEVEL
+from delibero.main import run
+
+ROOT = Path(__file__).resolve().parents[2]
+MAIN = ROOT / "delibero" / "src" / "delibero" / "main.py"
+_READY = {
+    "LOG_LEVEL": "INFO",
+    "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
+}
+
+
+def test_valid_settings_configure_logging_before_opening_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order: list[str] = []
+
+    def configure(environment: object) -> None:
+        order.append(f"configure:{environment}")
+
+    def create_database_engine(database_url: str) -> _Engine:
+        order.append(f"engine:{database_url}")
+        return _Engine()
+
+    monkeypatch.setattr("delibero.main.configure", configure)
+    monkeypatch.setattr("delibero.main.create_database_engine", create_database_engine)
+    monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+
+    assert run(_READY) == 0
+    assert order == [
+        "configure:{'CEHO_LOG_LEVEL': 'INFO'}",
+        "engine:postgresql://delibero:secret@db/delibero",
+    ]
+
+
+def test_startup_does_not_create_tables_or_listen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created = False
+
+    def create_all(*args: object, **kwargs: object) -> None:
+        nonlocal created
+        created = True
+
+    class Socket:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            raise AssertionError("startup opened a socket")
+
+    monkeypatch.setattr("delibero.models.Base.metadata.create_all", create_all)
+    monkeypatch.setattr("socket.socket", Socket)
+    monkeypatch.setattr("delibero.main.configure", lambda environment: None)
+    monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())
+    monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+
+    assert run(_READY) == 0
+    assert created is False
+    source = MAIN.read_text()
+    tree = ast.parse(source)
+    called = {
+        node.func.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+    }
+    assert "create_all" not in called
+    assert "listen" not in called
+    assert "bind" not in called
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_missing_database_url_exits_before_a_socket(
+    value: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class Socket:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            raise AssertionError("startup opened a socket")
+
+    monkeypatch.setattr("socket.socket", Socket)
+    monkeypatch.setattr(
+        "delibero.main.create_database_engine",
+        lambda database_url: (_ for _ in ()).throw(AssertionError("engine opened")),
+    )
+
+    assert run({"LOG_LEVEL": "INFO", "DELIBERO_DATABASE_URL": value}) == 1
+    error = _line(capsys.readouterr().err, "process exiting")
+    assert error["level"] == "CRITICAL"
+    assert "DELIBERO_DATABASE_URL" in str(error["error"])
+
+
+@pytest.mark.parametrize("value", ["debug", "TRACE", ""])
+def test_unknown_log_level_exits_before_configure_or_the_database(
+    value: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("startup continued after a bad log level")
+
+    monkeypatch.setattr("delibero.main.configure", fail)
+    monkeypatch.setattr("delibero.main.create_database_engine", fail)
+
+    assert run({"LOG_LEVEL": value, "DELIBERO_DATABASE_URL": _READY["DELIBERO_DATABASE_URL"]}) == 1
+    assert capsys.readouterr().err == INVALID_LOG_LEVEL + "\n"
+
+
+def test_unreachable_database_exits_without_logging_the_password(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    code = run(
+        {
+            "LOG_LEVEL": "INFO",
+            "DELIBERO_DATABASE_URL": "postgresql://delibero:super-secret@127.0.0.1:1/delibero",
+        }
+    )
+
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "super-secret" not in err
+    error = _line(err, "process exiting")
+    assert error["level"] == "CRITICAL"
+    assert error["error"] == "database unreachable"
+    failed = _line(err, "database check failed")
+    assert failed["level"] == "ERROR"
+    assert "super-secret" not in str(failed["error"])
+
+
+def test_ready_log_follows_a_successful_check(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())
+    monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+
+    assert run(_READY) == 0
+    line = _line(capsys.readouterr().err, "process ready")
+    assert line["level"] == "INFO"
+    assert line["logger"] == "delibero.main"
+
+
+class _Engine:
+    def dispose(self) -> None:
+        """The startup path always disposes the engine it opened."""
+
+
+def _line(err: str, msg: str) -> dict[str, object]:
+    matches = [json.loads(line) for line in err.splitlines() if line.strip()]
+    found = [line for line in matches if line.get("msg") == msg]
+    assert found, err
+    return found[-1]

@@ -16,6 +16,9 @@ implementation detail goes while the hot-server design is concentrated.
   process foundation, outbox shape, and similar). Update the LLD instead.
 - Split a topic out of the LLD only when the team explicitly asks for a later
   split.
+- Delibero implementation detail goes in `docs/delibero/low-level-design.md`.
+  Do not add Delibero tables, processes, or package layout to the hot-server
+  LLD. A one-line pointer from the hot LLD is enough.
 
 ## What other docs may hold
 

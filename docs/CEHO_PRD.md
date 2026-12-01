@@ -6,21 +6,21 @@
 - **Date of the first-version decisions:** 2026-11-28
 - **Purpose:** Capture the product vision, and record the first version that was settled against the wireframes
 - **Scope:** The first version below, then the longer vision
-- **Cold product:** [Sensemaker product requirements](sensemaker/PRD.md)
+- **Cold product:** [Delibero product requirements](delibero/PRD.md)
 
 This document is the vision. It is not the backlog. The first version is the current cut of that vision. Where a later section conflicts with it, the first version wins. Inclusion in the later sections does not put a capability in the first version.
 
 ## First version
 
-The first version is one site with two products behind it. Hot CEHO captures conversations. Sensemaker, specified in its own PRD, reads what hot publishes and produces topic reports, answers, and votes. There is one login form and one project list. Hot stores projects, accounts, and sessions. Sensemaker stores reports, votes, and chats. Sensemaker does not write the project.
+The first version is one site with two products behind it. Hot CEHO captures conversations. Delibero, specified in its own PRD, reads what hot publishes and produces topic reports, answers, and votes. There is one login form and one project list. Hot stores projects, accounts, and sessions. Delibero stores reports, votes, and chats. Delibero does not write the project.
 
 ### People
 
-Hot is the only login service. The first cut uses an id and a password. An admin and a user are two roles on that account list. Sensemaker has no accounts of its own. It trusts hot for who is signed in, which role they have, and which projects they belong to.
+Hot is the only login service. The first cut uses an id and a password. An admin and a user are two roles on that account list. Delibero has no accounts of its own. It trusts hot for who is signed in, which role they have, and which projects they belong to.
 
-An admin runs the control plane: projects, membership, retention, how long published events are kept, language, where recordings sit, and which Sensemaker tools this client may use. Tool settings are Sensemaker data. The person who changes them is a hot admin.
+An admin runs the control plane: projects, membership, retention, how long published events are kept, language, where recordings sit, and which Delibero tools this client may use. Tool settings are Delibero data. The person who changes them is a hot admin.
 
-A user sees the projects they belong to, works in sessions, reads reports, asks, and runs votes. A user may start, end, and discard sessions they started. An admin may do that for any session in the tenant. Sensemaker keeps that person's chats, vote questions, and report requests under the hot user id. Membership is read from hot. Removing a user, or taking them off a project, reaches Sensemaker so that project and those chats stop being reachable.
+A user sees the projects they belong to, works in sessions, reads reports, asks, and runs votes. A user may start, end, and discard sessions they started. An admin may do that for any session in the tenant. Delibero keeps that person's chats, vote questions, and report requests under the hot user id. Membership is read from hot. Removing a user, or taking them off a project, reaches Delibero so that project and those chats stop being reachable.
 
 ### Projects and sessions
 
@@ -35,11 +35,11 @@ The session screen shows when the session happened, how long it ran, failure, an
 
 A live WebRTC session and an uploaded recording are both ways into the same session object. The first beta captures through WebRTC only. Each person who joins a live session sees a consent prompt before capture starts, in the manner of a meeting app.
 
-Language, where recordings are stored, how long recordings are kept, and how long published events stay available are hot settings. Deleting a session deletes its audio and turns on hot and publishes the removal. Sensemaker then drops what it stored from that session.
+Language, where recordings are stored, how long recordings are kept, and how long published events stay available are hot settings. Deleting a session deletes its audio and turns on hot and publishes the removal. Delibero then drops what it stored from that session.
 
 ### What hot publishes
 
-Sensemaker's freshness rule is the published set, so hot does not publish a live guess that is about to be replaced. A partial transcript stays inside the session. Hot publishes:
+Delibero's freshness rule is the published set, so hot does not publish a live guess that is about to be replaced. A partial transcript stays inside the session. Hot publishes:
 
 - a session opening, carrying the tenant, the project, and the session
 - a session closing
@@ -49,7 +49,7 @@ Sensemaker's freshness rule is the published set, so hot does not publish a live
 - a voice being linked, merged, or unlinked
 - a user being removed, or a project membership changing
 
-Sensemaker can run on the session speaker alone. Linking a voice to a person, merging two voices, or unlinking them can happen during the session or later, including after an upload. Until that link, the voice stays unnamed. Hot owns the person. Sensemaker does not invent one.
+Delibero can run on the session speaker alone. Linking a voice to a person, merging two voices, or unlinking them can happen during the session or later, including after an upload. Until that link, the voice stays unnamed. Hot owns the person. Delibero does not invent one.
 
 ### What the first version leaves for later
 
@@ -64,7 +64,7 @@ CEHO will turn live interactions into structured, searchable, actionable knowled
 1. A high-fidelity transcript with timestamps, confidence, revision history, and source provenance.
 2. Asynchronous contextual memory that organizes people, topics, claims, decisions, commitments, actions, and other durable meaning.
 
-The first version is one hot capture product and one cold Sensemaker, described above and in the Sensemaker PRD. Over time, the same foundation can support further cold workers, cross-conversation identity, real-time guidance, specialized agents, integrations, automation, analytics, multimodal streams, and developer APIs.
+The first version is one hot capture product and one cold Delibero, described above and in the Delibero PRD. Over time, the same foundation can support further cold workers, cross-conversation identity, real-time guidance, specialized agents, integrations, automation, analytics, multimodal streams, and developer APIs.
 
 ## 3. Executive summary
 
@@ -1702,7 +1702,7 @@ The platform should support privacy-safe monitoring, explicit user feedback, cor
 
 ## 35. Phased delivery
 
-The first version is not Phase 1 alone, and it does not wait for Phase 7 to have projects. It is the hot session product and one Sensemaker: projects owned by hot, WebRTC capture, published finished turns, and Sensemaker reports, answers, and votes. The phases below remain the longer map. They do not add scope to the first version.
+The first version is not Phase 1 alone, and it does not wait for Phase 7 to have projects. It is the hot session product and one Delibero: projects owned by hot, WebRTC capture, published finished turns, and Delibero reports, answers, and votes. The phases below remain the longer map. They do not add scope to the first version.
 
 
 
@@ -1823,14 +1823,14 @@ The first version is not Phase 1 alone, and it does not wait for Phase 7 to have
 
 ## 36. Initial milestone acceptance criteria
 
-The first version is complete when the behavior in [First version](#first-version) and in the Sensemaker PRD holds end to end:
+The first version is complete when the behavior in [First version](#first-version) and in the Delibero PRD holds end to end:
 
-1. An admin and a user sign in with an id and password on one site. Sensemaker accepts that login and does not keep its own accounts.
-2. An admin manages projects, membership, retention, event lifetime, language, recording location, and which Sensemaker tools the client may use. A user sees only their projects.
-3. A user starts, pauses, ends, and discards their own session. An admin can do the same for any session in the tenant. Ending a session publishes its finished turns. Discarding one publishes nothing for Sensemaker to keep. A joiner sees a consent prompt before capture.
+1. An admin and a user sign in with an id and password on one site. Delibero accepts that login and does not keep its own accounts.
+2. An admin manages projects, membership, retention, event lifetime, language, recording location, and which Delibero tools the client may use. A user sees only their projects.
+3. A user starts, pauses, ends, and discards their own session. An admin can do the same for any session in the tenant. Ending a session publishes its finished turns. Discarding one publishes nothing for Delibero to keep. A joiner sees a consent prompt before capture.
 4. Live guesses stay off the bus. Finished turns, revisions, retractions, session open and close, removal, voice links, and membership changes are what hot publishes.
-5. A voice can stay unnamed through capture and upload, and can be linked, merged, or unlinked later. Sensemaker does not invent the person.
-6. Deleting a session removes it on hot and what Sensemaker stored from it. Removing a user, or their membership, makes that Sensemaker project unreachable to them.
+5. A voice can stay unnamed through capture and upload, and can be linked, merged, or unlinked later. Delibero does not invent the person.
+6. Deleting a session removes it on hot and what Delibero stored from it. Removing a user, or their membership, makes that Delibero project unreachable to them.
 7. A person can ask across the whole project, including turns already published from a session that is still open, and can open a cited answer. A stored answer stays as it was until someone asks again.
 8. A person can name a subject and ask for a topic report, read it, and ask for a new edition. They cannot edit the report text. The report shows whether it has consumed the project's published events.
 9. A person can submit a question and explicit choices and see, per person and per session over time, who lines up. No vote runs before that submission.
@@ -1936,19 +1936,19 @@ Numeric thresholds will be set from the milestone measurements and the target wo
 
 ### Initial product
 
-Decided in the first version: one web site, WebRTC capture, projects owned by hot, and Sensemaker for reports, questions, and votes. Language and where recordings sit are hot settings. Still open:
+Decided in the first version: one web site, WebRTC capture, projects owned by hot, and Delibero for reports, questions, and votes. Language and where recordings sit are hot settings. Still open:
 
 - Which workflow is the first sharp wedge beyond that cut
 - Maximum conversation length at launch
 - Whether spoken response is required, or transcript and text answers are enough
 - What transcript stabilization delay is acceptable
-- How partial revisions are shown without distracting the room. Partials are not published to Sensemaker.
+- How partial revisions are shown without distracting the room. Partials are not published to Delibero.
 
 
 
 ### Speaker and identity
 
-Decided in the first version: Sensemaker keys off the session speaker until a person explicitly links, merges, or unlinks that voice, including after upload. Automatic voice matching across sessions is not in the first version. Still open:
+Decided in the first version: Delibero keys off the session speaker until a person explicitly links, merges, or unlinks that voice, including after upload. Automatic voice matching across sessions is not in the first version. Still open:
 
 - Which identity evidence is permitted in each target market
 - How guests and shared devices are handled
@@ -1957,7 +1957,7 @@ Decided in the first version: Sensemaker keys off the session speaker until a pe
 
 ### Memory
 
-Decided in the Sensemaker PRD: people read topic reports, agents write them, and a report is not rewritten when hot publishes. A person asks across the whole project. A vote keeps a person's choice over time. Retention of recordings and of published events is hot configuration. Still open:
+Decided in the Delibero PRD: people read topic reports, agents write them, and a report is not rewritten when hot publishes. A person asks across the whole project. A vote keeps a person's choice over time. Retention of recordings and of published events is hot configuration. Still open:
 
 - Default retention periods
 - How a contradiction is shown inside a report edition beyond keeping the earlier edition
@@ -1977,7 +1977,7 @@ Decided in the first version: hot alone writes the project, a session belongs to
 
 ### Agents and insights
 
-Decided for the first version: Sensemaker is the cold product. Report and answer text is written when a person asks. A vote runs only after a person submits a question and choices. Tools are enabled per client by an admin and are not a fixed catalog. Still open:
+Decided for the first version: Delibero is the cold product. Report and answer text is written when a person asks. A vote runs only after a person submits a question and choices. Tools are enabled per client by an admin and are not a fixed catalog. Still open:
 
 - Which alerts would justify interrupting a live conversation
 - How multi-agent conflicts are resolved

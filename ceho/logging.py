@@ -23,7 +23,7 @@ _LEVELS = {
     "CRITICAL": logging.CRITICAL,
 }
 _RESERVED_FIELDS = frozenset({"ts", "level", "logger", "msg", "exc"})
-_OWNERS = ("ceho", "uvicorn", "sqlalchemy", "pipecat")
+_OWNERS = ("ceho", "delibero", "uvicorn", "sqlalchemy", "pipecat")
 _CHILDREN = (
     "uvicorn.error",
     "uvicorn.access",

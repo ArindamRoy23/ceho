@@ -1,4 +1,4 @@
-# Sensemaker high-level design
+# Delibero high-level design
 
 ## Index
 
@@ -26,20 +26,21 @@
 ## 1. Document status
 
 - **Status:** Design for the processor pipeline, topic reports, Ask, and an experimental vote
-- **Product:** Sensemaker
+- **Product:** Delibero
 - **Date:** 2026-12-01
-- **Product definition:** [Sensemaker product requirements](PRD.md)
+- **Product definition:** [Delibero product requirements](PRD.md)
+- **Implementation:** [Delibero low-level design](low-level-design.md)
 - **Hot path:** The live session runtime publishes commits. This document does not extend that design.
 
 This document records the shape agreed for the first build. The experimental vote below is not the PRD's choice list and several judges. Worker code and model choice stay out. The ingest tables are in section 6. Feature tables land in their own schemas when those features are built.
 
 ## 2. Shape
 
-Sensemaker is its own process and its own store. It starts without the live session runtime installed. It does not import the producer's session or account code, it does not read the producer's tables, and it does not write the project.
+Delibero is its own process and its own store. It starts without the live session runtime installed. It does not import the producer's session or account code, it does not read the producer's tables, and it does not write the project.
 
 Three couplings are allowed:
 
-- The bus. Sensemaker consumes published events and dedupes on the event id.
+- The bus. Delibero consumes published events and dedupes on the event id.
 - The login hot presents, when a person later asks, votes, or opens a report.
 - Object storage, and only for the audio embedding. The text path never reads it.
 
@@ -47,7 +48,7 @@ Hot remains the owner of accounts, membership, sessions, and media bytes.
 
 ## 3. The commit
 
-The ingest unit is one published turn. Hot emits it as `transcript.created`. The event id is the bus id. Sensemaker dedupes on it. The durable turn identity is the pair the event already carries: `session_id` and `turn_id` (`turn_index` on the payload).
+The ingest unit is one published turn. Hot emits it as `transcript.created`. The event id is the bus id. Delibero dedupes on it. The durable turn identity is the pair the event already carries: `session_id` and `turn_id` (`turn_index` on the payload).
 
 The payload carries the turn text, the session speaker, the start and end, and an optional media pointer (`media_object_id` and the start and end offsets). The audio bytes stay in hot's object storage. A commit with no media pointer is still a valid text commit.
 
@@ -55,11 +56,11 @@ A repeated delivery of the same event id changes nothing. The bus keeps the mess
 
 ## 4. Processor pipeline
 
-Sensemaker has two parts. The processor pipeline accepts events and finishes the records features are allowed to read. The features are Ask, topic reports, and an experimental vote. A feature does not read a turn the pipeline has not finished.
+Delibero has two parts. The processor pipeline accepts events and finishes the records features are allowed to read. The features are Ask, topic reports, and an experimental vote. A feature does not read a turn the pipeline has not finished.
 
 One process polls the bus, claims a message, and branches on the event type. The first transaction inserts the run and its `new` step. `bus_msg_id` is the primary key. `event_id` is unique, because hot can send the same event again under a new message id. A redelivery does not enter the pipeline again. This transaction does not move the project's latest bus id.
 
-A published turn then runs `vectorize`, then `memory`, then `finalize`. The audio vector is not a gate. A memory failure leaves the latest bus id where it was, and the memory step retries. A session removal or a retraction runs `delete`, then `finalize`. A revision whose quote changed runs `vectorize`, then `memory`, then `finalize`, and keeps the same `session_id` and `turn_id`. Principal and membership events make the affected records unreachable for that person. Sensemaker does not keep its own membership list.
+A published turn then runs `vectorize`, then `memory`, then `finalize`. The audio vector is not a gate. A memory failure leaves the latest bus id where it was, and the memory step retries. A session removal or a retraction runs `delete`, then `finalize`. A revision whose quote changed runs `vectorize`, then `memory`, then `finalize`, and keeps the same `session_id` and `turn_id`. Principal and membership events make the affected records unreachable for that person. Delibero does not keep its own membership list.
 
 Ask and the topic agent are not stages of this pipeline. They wake on their own and read finished records.
 
@@ -290,7 +291,7 @@ The agent reads the report as markdown in list order, with a sentence id on each
 
 When that markdown fits in the context budget, it is the whole report. When it does not, the first read is the heading outline and the sentence ids under each heading. The agent then opens the sections it will change, as the same markdown. The client strips the sentence ids and renders the markdown.
 
-A person is written as `{@speaker:<session_speaker_id>}`. The agent uses that token for someone mentioned in a turn. It does not write a display name. The stored markdown keeps the token. When hot has linked that speaker to a person, the client fills the name in at render time. Until then, the client shows the speaker as unnamed. Sensemaker does not read hot's account tables to make the substitution. A token whose speaker was not on a turn in this run is rejected with the rest of the operations.
+A person is written as `{@speaker:<session_speaker_id>}`. The agent uses that token for someone mentioned in a turn. It does not write a display name. The stored markdown keeps the token. When hot has linked that speaker to a person, the client fills the name in at render time. Until then, the client shows the speaker as unnamed. Delibero does not read hot's account tables to make the substitution. A token whose speaker was not on a turn in this run is rejected with the rest of the operations.
 
 The turns and memories offered to the agent are separate from that document:
 
@@ -388,7 +389,7 @@ A revision keeps the same `session_id` and `turn_id`. When the quote changed, ve
 
 ## 11. Vote
 
-Vote is an experiment. A person submits a question and no choices. Sensemaker does not invent choices. Every speaker is scored on one fixed scale, so the numbers compare. The scale is disagree, mixed, and agree.
+Vote is an experiment. A person submits a question and no choices. Delibero does not invent choices. Every speaker is scored on one fixed scale, so the numbers compare. The scale is disagree, mixed, and agree.
 
 The run is one call per speaker per session. The text of that call is that speaker's pipeline-finished turns in that session, in time order, and nothing said by anyone else. A member who never spoke is an empty row. A speaker whose turns the pipeline has not finished is not scored. A session longer than the model's validated context is truncated, and the score records that truncation.
 
