@@ -1,8 +1,10 @@
 """Request bodies for the ``chunks`` collection.
 
 The worker talks to a ``ChunkStore``. This module is the Qdrant shape of that
-store: named dense ``text``, sparse ``bm25``, and an ``audio`` update that
-sends only that vector. Every write waits for acknowledgement.
+store: a named dense ``text`` vector, a BM25 full-text index on the payload
+``quote``, and an ``audio`` update that sends only that vector. Every write
+waits for acknowledgement. The lexical index is Qdrant's. This process does
+not compute a sparse vector.
 """
 
 from __future__ import annotations
@@ -10,9 +12,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
-from delibero.vectorize import ChunkPoint, SparseVector, StoreError
+from delibero.vectorize import ChunkPoint, StoreError
 
 COLLECTION = "chunks"
+QUOTE_FIELD = "quote"
 
 
 class QdrantResponse(Protocol):
@@ -30,14 +33,23 @@ class QdrantTransport(Protocol):
 
 
 class QdrantChunkStore:
-    """Upsert text and bm25, then update audio without replacing them."""
+    """Upsert the text point, then update audio without replacing it."""
 
     def __init__(self, transport: QdrantTransport, *, collection: str = COLLECTION) -> None:
         self._transport = transport
         self._collection = collection
 
+    def ensure_quote_index(self) -> None:
+        """Create the BM25 full-text index on ``quote`` and wait for it."""
+        response = self._transport.request(
+            "PUT",
+            quote_index_path(self._collection),
+            quote_index_body(),
+        )
+        _require_ack(response)
+
     def upsert(self, point: ChunkPoint) -> None:
-        """Store one full text point and wait until Qdrant acknowledges it."""
+        """Store one text point and wait until Qdrant acknowledges it."""
         response = self._transport.request("PUT", upsert_path(self._collection), upsert_body(point))
         _require_ack(response)
 
@@ -52,13 +64,25 @@ class QdrantChunkStore:
 
 
 def chunks_collection_spec(*, text_size: int, audio_size: int) -> dict[str, object]:
-    """Named vectors for ``chunks``. ``bm25`` is sparse and stays on its own."""
+    """Named dense vectors for ``chunks``. BM25 is a payload index, not a vector."""
     return {
         "vectors": {
             "text": {"size": text_size, "distance": "Cosine"},
             "audio": {"size": audio_size, "distance": "Cosine"},
         },
-        "sparse_vectors": {"bm25": {"modifier": "idf"}},
+    }
+
+
+def quote_index_path(collection: str = COLLECTION) -> str:
+    """The payload-index path. The create waits for acknowledgement."""
+    return f"/collections/{collection}/index?wait=true"
+
+
+def quote_index_body() -> dict[str, object]:
+    """BM25 scoring on the quote already stored in the payload."""
+    return {
+        "field_name": QUOTE_FIELD,
+        "field_schema": {"type": "text", "scoring": {"type": "bm25"}},
     }
 
 
@@ -73,12 +97,14 @@ def update_vectors_path(collection: str = COLLECTION) -> str:
 
 
 def upsert_body(point: ChunkPoint) -> dict[str, object]:
-    """One point with named vectors and the chunk payload."""
+    """One point with named dense vectors and the chunk payload."""
     return {
         "points": [
             {
                 "id": point.point_id,
-                "vector": _vectors(point.vectors),
+                "vector": {
+                    name: [float(item) for item in vector] for name, vector in point.vectors.items()
+                },
                 "payload": dict(point.payload),
             }
         ]
@@ -93,18 +119,6 @@ def update_vector_body(
 ) -> dict[str, object]:
     """One named vector. Payload and the other vectors are absent."""
     return {"points": [{"id": point_id, "vector": {name: [float(item) for item in vector]}}]}
-
-
-def _vectors(
-    vectors: Mapping[str, Sequence[float] | SparseVector],
-) -> dict[str, object]:
-    encoded: dict[str, object] = {}
-    for name, vector in vectors.items():
-        if isinstance(vector, SparseVector):
-            encoded[name] = {"indices": list(vector.indices), "values": list(vector.values)}
-        else:
-            encoded[name] = [float(item) for item in vector]
-    return encoded
 
 
 def _require_ack(response: QdrantResponse) -> None:

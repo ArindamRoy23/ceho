@@ -11,13 +11,12 @@ def test_settings_read_only_the_delibero_database_url() -> None:
 
     assert settings.database_url == "postgresql://delibero:secret@db/delibero"
     assert settings.embedding_model_id == "text-model"
-    assert settings.sparse_encoder_id == "bm25"
     assert settings.prompt_version == "prompt-1"
     assert not hasattr(settings, "producer_database_url")
+    assert not hasattr(settings, "sparse_encoder_id")
     assert set(Settings.__dataclass_fields__) == {
         "database_url",
         "embedding_model_id",
-        "sparse_encoder_id",
         "prompt_version",
     }
 
@@ -48,7 +47,6 @@ def test_database_url_must_be_a_postgresql_uri() -> None:
     ("name", "message"),
     [
         ("DELIBERO_EMBEDDING_MODEL_ID", "DELIBERO_EMBEDDING_MODEL_ID must be configured"),
-        ("DELIBERO_SPARSE_ENCODER_ID", "DELIBERO_SPARSE_ENCODER_ID must be configured"),
         ("DELIBERO_PROMPT_VERSION", "DELIBERO_PROMPT_VERSION must be configured"),
     ],
 )
@@ -83,7 +81,6 @@ def _environment(**overrides: str) -> dict[str, str]:
         "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
         "DATABASE_URL": "postgresql://ceho:ceho@db/ceho",
         "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
-        "DELIBERO_SPARSE_ENCODER_ID": "bm25",
         "DELIBERO_PROMPT_VERSION": "prompt-1",
     }
     values.update(overrides)

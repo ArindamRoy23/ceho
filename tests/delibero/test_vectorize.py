@@ -14,6 +14,8 @@ from delibero.ingest import accept_message
 from delibero.qdrant import (
     QdrantChunkStore,
     chunks_collection_spec,
+    quote_index_body,
+    quote_index_path,
     update_vectors_path,
     upsert_path,
 )
@@ -22,9 +24,6 @@ from delibero.vectorize import (
     ChunkPoint,
     Embedded,
     EmbedError,
-    EncodeError,
-    SparseEncoded,
-    SparseVector,
     StoreError,
     TextClients,
     chunk_point_id,
@@ -71,53 +70,6 @@ class SecondItemFails:
             if index != 1
             else Embedded(vector=None, error="embedding failed")
             for index, text in enumerate(texts)
-        ]
-
-
-class FixedSparse:
-    """One sparse vector per quote."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, ...]] = []
-
-    def encode(self, texts: Sequence[str]) -> list[SparseEncoded]:
-        self.calls.append(tuple(texts))
-        return [
-            SparseEncoded(
-                vector=SparseVector(indices=(0, 1), values=(float(len(text)), 0.25)),
-                error=None,
-            )
-            for text in texts
-        ]
-
-
-class AlwaysFailSparse:
-    """Every encode call fails."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, ...]] = []
-
-    def encode(self, texts: Sequence[str]) -> list[SparseEncoded]:
-        self.calls.append(tuple(texts))
-        raise EncodeError("bm25 failed")
-
-
-class OnceFailSparse:
-    """The first encode call fails and the next one succeeds."""
-
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, ...]] = []
-
-    def encode(self, texts: Sequence[str]) -> list[SparseEncoded]:
-        self.calls.append(tuple(texts))
-        if len(self.calls) == 1:
-            raise EncodeError("bm25 failed")
-        return [
-            SparseEncoded(
-                vector=SparseVector(indices=(0,), values=(0.125,)),
-                error=None,
-            )
-            for _text in texts
         ]
 
 
@@ -205,48 +157,53 @@ class _Response:
 
 
 def test_named_vectors_are_not_concatenated() -> None:
-    text_vector = (1.0, 2.0)
-    audio_vector = (3.0, 4.0)
-    mapped = named_vector_map(
-        text=text_vector,
-        bm25=SparseVector(indices=(1,), values=(0.5,)),
-        audio=audio_vector,
-    )
+    mapped = named_vector_map(text=(1.0, 2.0), audio=(3.0, 4.0))
 
-    assert set(mapped) == {"text", "bm25", "audio"}
+    assert set(mapped) == {"text", "audio"}
+    assert "bm25" not in mapped
     assert mapped["text"] == [1.0, 2.0]
     assert mapped["audio"] == [3.0, 4.0]
     assert [1.0, 2.0, 3.0, 4.0] not in mapped.values()
     assert "text+audio" not in mapped
 
 
-def test_qdrant_upsert_uses_named_vectors_and_waits() -> None:
+def test_qdrant_upsert_stores_text_and_indexes_the_quote() -> None:
     point = ChunkPoint(
         point_id=chunk_point_id("evt-1"),
-        vectors=named_vector_map(
-            text=(1.0, 2.0),
-            bm25=SparseVector(indices=(0,), values=(0.25,)),
-        ),
+        vectors=named_vector_map(text=(1.0, 2.0)),
         payload={"quote": _QUOTE, "ready": False},
     )
     transport = RecordingTransport()
-    QdrantChunkStore(transport).upsert(point)
+    store = QdrantChunkStore(transport)
+    store.ensure_quote_index()
+    store.upsert(point)
 
-    method, path, body = transport.calls[0]
+    index_method, index_path, index_body = transport.calls[0]
+    assert index_method == "PUT"
+    assert index_path == quote_index_path()
+    assert index_body == quote_index_body()
+    assert index_body["field_name"] == "quote"
+    schema = index_body["field_schema"]
+    assert isinstance(schema, dict)
+    assert schema["scoring"] == {"type": "bm25"}
+
+    method, path, body = transport.calls[1]
     assert method == "PUT"
     assert path == upsert_path()
     assert "wait=true" in path
     stored = _only_point(body)
     vector = stored["vector"]
     assert isinstance(vector, dict)
-    assert set(vector) == {"text", "bm25"}
+    assert set(vector) == {"text"}
     assert vector["text"] == [1.0, 2.0]
-    assert [1.0, 2.0] != vector["bm25"]
+    assert "bm25" not in vector
     assert "text+audio" not in vector
     payload = stored["payload"]
     assert isinstance(payload, dict)
+    assert payload["quote"] == _QUOTE
     assert "text+audio" not in payload
     spec = chunks_collection_spec(text_size=2, audio_size=2)
+    assert "sparse_vectors" not in spec
     vectors = spec["vectors"]
     assert isinstance(vectors, dict)
     text_vector = vectors["text"]
@@ -276,10 +233,7 @@ def test_unacknowledged_upsert_is_not_stored() -> None:
     transport = RecordingTransport(acknowledged=False)
     point = ChunkPoint(
         point_id=chunk_point_id("evt-1"),
-        vectors=named_vector_map(
-            text=(1.0,),
-            bm25=SparseVector(indices=(0,), values=(1.0,)),
-        ),
+        vectors=named_vector_map(text=(1.0,)),
         payload={"ready": False},
     )
 
@@ -313,7 +267,6 @@ def test_text_turn_stores_one_chunk(migrated_database: str) -> None:
     engine = create_database_engine(migrated_database)
     store = MemoryChunks()
     embedder = FixedEmbedder()
-    sparse = FixedSparse()
     media = MemoryMedia()
     try:
         with engine.connect() as connection:
@@ -323,7 +276,6 @@ def test_text_turn_stores_one_chunk(migrated_database: str) -> None:
                 connection,
                 [_message()],
                 embedder=embedder,
-                sparse=sparse,
                 store=store,
                 media=media,
             )
@@ -332,7 +284,7 @@ def test_text_turn_stores_one_chunk(migrated_database: str) -> None:
             metadata = _metadata(connection, 10)
             assert point is not None
             assert point.point_id == chunk_point_id("evt-1")
-            assert set(point.vectors) == {"text", "bm25"}
+            assert set(point.vectors) == {"text"}
             assert point.payload["ready"] is False
             assert point.payload["turns"] == [{"session_id": "session-1", "turn_id": "18"}]
             assert point.payload["quote"] == _QUOTE
@@ -360,9 +312,7 @@ def test_text_turn_stores_one_chunk(migrated_database: str) -> None:
         assert embedder.calls == [(_QUOTE,)]
         assert media.calls == []
         assert not _contains_quote(engine, _QUOTE)
-        assert "text" not in metadata
         assert "bm25" not in metadata
-        assert "audio" not in metadata
     finally:
         engine.dispose()
 
@@ -456,7 +406,7 @@ def test_same_turn_with_a_new_event_id_is_a_second_point(migrated_database: str)
         engine.dispose()
 
 
-def test_audio_update_keeps_text_bm25_and_payload(migrated_database: str) -> None:
+def test_audio_update_keeps_text_and_payload(migrated_database: str) -> None:
     engine = create_database_engine(migrated_database)
     store = MemoryChunks()
     media = MemoryMedia()
@@ -473,9 +423,9 @@ def test_audio_update_keeps_text_bm25_and_payload(migrated_database: str) -> Non
         assert point is not None
         upserts = [call for call in store.calls if call[0] == "upsert"]
         updates = [call for call in store.calls if call[0] == "update_vector"]
-        assert upserts == [("upsert", point.point_id, ("bm25", "text"))]
+        assert upserts == [("upsert", point.point_id, ("text",))]
         assert updates == [("update_vector", point.point_id, "audio")]
-        assert set(point.vectors) == {"text", "bm25", "audio"}
+        assert set(point.vectors) == {"text", "audio"}
         assert point.vectors["text"] == [1.0, float(len(_QUOTE))]
         assert point.payload["quote"] == _QUOTE
         assert point.payload["ready"] is False
@@ -609,47 +559,6 @@ def test_embedding_error_stores_nothing(migrated_database: str) -> None:
             assert _claim_next_name(connection) is None
         assert store.points == {}
         assert len(embedder.calls) == 2
-    finally:
-        engine.dispose()
-
-
-def test_bm25_failure_does_not_finish_the_step(migrated_database: str) -> None:
-    engine = create_database_engine(migrated_database)
-    store = MemoryChunks()
-    try:
-        with engine.connect() as connection:
-            _accept(connection, _message())
-            _set_latest(connection, 40)
-            vectorize_turns(
-                connection,
-                [_message()],
-                store=store,
-                sparse=AlwaysFailSparse(),
-            )
-            step = _steps(connection, 10)["vectorize"]
-            assert step[0] != "done"
-            assert step[2] == "sparse encoding failed"
-            assert _latest(connection) == 40
-        assert store.points == {}
-    finally:
-        engine.dispose()
-
-
-def test_bm25_failure_retries_the_item_and_stores_one_point(migrated_database: str) -> None:
-    engine = create_database_engine(migrated_database)
-    store = MemoryChunks()
-    sparse = OnceFailSparse()
-    try:
-        with engine.connect() as connection:
-            _accept(connection, _message())
-            vectorize_turns(connection, [_message()], store=store, sparse=sparse)
-            point = store.get(chunk_point_id("evt-1"))
-            assert _steps(connection, 10)["vectorize"][0] == "done"
-        assert len(sparse.calls) == 2
-        assert sparse.calls[1] == (_QUOTE,)
-        assert point is not None
-        assert set(point.vectors) == {"text", "bm25"}
-        assert len(store.points) == 1
     finally:
         engine.dispose()
 
@@ -807,10 +716,7 @@ def test_other_event_and_other_tenant_are_left_alone(migrated_database: str) -> 
     other_id = chunk_point_id("evt-other")
     other = ChunkPoint(
         point_id=other_id,
-        vectors=named_vector_map(
-            text=(8.0,),
-            bm25=SparseVector(indices=(3,), values=(0.125,)),
-        ),
+        vectors=named_vector_map(text=(8.0,)),
         payload={"tenant_id": "tenant-other", "quote": "other", "ready": False},
     )
     store.points[other_id] = other
@@ -855,23 +761,21 @@ def vectorize_turns(
     messages: list[dict[str, object]],
     *,
     embedder: FixedEmbedder | SecondItemFails | None = None,
-    sparse: FixedSparse | AlwaysFailSparse | OnceFailSparse | None = None,
     store: MemoryChunks,
     media: MemoryMedia | None = None,
     scale: float = 1.0,
 ) -> None:
     from delibero.vectorize import vectorize
 
-    text = TextClients(
+    clients = TextClients(
         embedder=embedder or FixedEmbedder(scale=scale),
-        sparse=sparse or FixedSparse(),
         model_id=_MODEL,
         prompt_version=_PROMPT,
     )
     audio = None
     if media is not None:
         audio = AudioClients(embedder=FixedAudio(), media=media)
-    vectorize(connection, messages, text=text, store=store, audio=audio)
+    vectorize(connection, messages, text=clients, store=store, audio=audio)
 
 
 def _accept(

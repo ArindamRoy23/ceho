@@ -1,10 +1,12 @@
 """Write one chunk point for a claimed vectorize step.
 
 The point id is a UUIDv5 of the event id, so a retry overwrites that point.
-Named vectors are dense ``text`` and sparse ``bm25``. Audio, when the event
-has a media pointer, is a later update of the ``audio`` vector on that same
-point. This module does not read object storage while embedding text, and it
-does not set ``ready`` or ``latest_bus_msg_id``.
+The named dense vector is ``text``. Lexical match is a BM25 full-text index
+on the payload ``quote``, which Qdrant maintains, so this module does not
+build or store a sparse vector. Audio, when the event has a media pointer,
+is a later update of the ``audio`` vector on that same point. This module
+does not read object storage while embedding text, and it does not set
+``ready`` or ``latest_bus_msg_id``.
 """
 
 from __future__ import annotations
@@ -32,10 +34,6 @@ class EmbedError(Exception):
     """The text embedding call failed."""
 
 
-class EncodeError(Exception):
-    """The sparse encoding call failed."""
-
-
 class StoreError(Exception):
     """The point store did not acknowledge the write."""
 
@@ -49,27 +47,11 @@ class Embedded:
 
 
 @dataclass(frozen=True)
-class SparseVector:
-    """A sparse vector. Indices and values stay paired."""
-
-    indices: tuple[int, ...]
-    values: tuple[float, ...]
-
-
-@dataclass(frozen=True)
-class SparseEncoded:
-    """One sparse vector, or the item error from a batch call."""
-
-    vector: SparseVector | None
-    error: str | None
-
-
-@dataclass(frozen=True)
 class ChunkPoint:
     """One chunk as the point store receives it."""
 
     point_id: str
-    vectors: Mapping[str, Sequence[float] | SparseVector]
+    vectors: Mapping[str, Sequence[float]]
     payload: Mapping[str, object]
 
 
@@ -78,13 +60,6 @@ class TextEmbedder(Protocol):
 
     def embed(self, texts: Sequence[str]) -> Sequence[Embedded]:
         """Embed every text. Raise ``EmbedError`` when the call itself fails."""
-
-
-class SparseEncoder(Protocol):
-    """Sparse embeddings. One call receives the whole batch."""
-
-    def encode(self, texts: Sequence[str]) -> Sequence[SparseEncoded]:
-        """Encode every text. Raise ``EncodeError`` when the call itself fails."""
 
 
 class AudioEmbedder(Protocol):
@@ -113,7 +88,7 @@ class MediaReader(Protocol):
 class ChunkStore(Protocol):
     """Acknowledged writes against the ``chunks`` collection.
 
-    ``upsert`` stores ``text`` and ``bm25``. ``update_vector`` changes one
+    ``upsert`` stores ``text``. ``update_vector`` changes one
     named vector and leaves the others, and the payload, in place. A write
     that raises was not acknowledged and is not a stored point.
     """
@@ -130,7 +105,6 @@ class TextClients:
     """The text path. It has no object-storage client and no storage secret."""
 
     embedder: TextEmbedder
-    sparse: SparseEncoder
     model_id: str
     prompt_version: str
 
@@ -168,14 +142,10 @@ def chunk_point_id(event_id: str) -> str:
 def named_vector_map(
     *,
     text: Sequence[float],
-    bm25: SparseVector,
     audio: Sequence[float] | None = None,
-) -> dict[str, list[float] | SparseVector]:
-    """Name each vector. Dense vectors are never concatenated."""
-    mapped: dict[str, list[float] | SparseVector] = {
-        "text": [float(item) for item in text],
-        "bm25": bm25,
-    }
+) -> dict[str, list[float]]:
+    """Name each dense vector. They are never concatenated."""
+    mapped = {"text": [float(item) for item in text]}
     if audio is not None:
         mapped["audio"] = [float(item) for item in audio]
     return mapped
@@ -205,9 +175,8 @@ def vectorize(
         return
     logger.info("vectorize started", batch_size=len(prepared))
     embedded = _embed_quotes(connection, text.embedder, prepared)
-    encoded = _encode_quotes(connection, text.sparse, embedded)
-    for item, dense, sparse in encoded:
-        if _store_text(connection, store, text, item, dense, sparse):
+    for item, dense in embedded:
+        if _store_text(connection, store, text, item, dense):
             _attach_audio(connection, store, audio, item)
 
 
@@ -299,82 +268,17 @@ def _retry_embed(
     return item, results[0].vector
 
 
-def _encode_quotes(
-    connection: Connection,
-    encoder: SparseEncoder,
-    embedded: Sequence[tuple[_Item, tuple[float, ...]]],
-) -> list[tuple[_Item, tuple[float, ...], SparseVector]]:
-    if not embedded:
-        return []
-    try:
-        results = list(encoder.encode([item.quote for item, _vector in embedded]))
-    except EncodeError:
-        return _retry_encodes(connection, encoder, embedded)
-    if len(results) != len(embedded):
-        return _retry_encodes(connection, encoder, embedded)
-    encoded: list[tuple[_Item, tuple[float, ...], SparseVector]] = []
-    for (item, dense), result in zip(embedded, results, strict=True):
-        if result.error or result.vector is None:
-            retried = _retry_encode(connection, encoder, item, dense)
-            if retried is not None:
-                encoded.append(retried)
-            continue
-        encoded.append((item, dense, result.vector))
-    return encoded
-
-
-def _retry_encodes(
-    connection: Connection,
-    encoder: SparseEncoder,
-    embedded: Sequence[tuple[_Item, tuple[float, ...]]],
-) -> list[tuple[_Item, tuple[float, ...], SparseVector]]:
-    encoded: list[tuple[_Item, tuple[float, ...], SparseVector]] = []
-    for item, dense in embedded:
-        retried = _retry_encode(connection, encoder, item, dense)
-        if retried is not None:
-            encoded.append(retried)
-    return encoded
-
-
-def _retry_encode(
-    connection: Connection,
-    encoder: SparseEncoder,
-    item: _Item,
-    dense: tuple[float, ...],
-) -> tuple[_Item, tuple[float, ...], SparseVector] | None:
-    _warn_retry(item, "sparse encoding failed")
-    try:
-        results = list(encoder.encode([item.quote]))
-    except EncodeError:
-        logger.exception(
-            "vectorize failed",
-            event_id=item.event_id,
-            bus_msg_id=item.run_id,
-            session_id=item.session_id,
-            turn_id=item.turn_id,
-            error="sparse encoding failed",
-        )
-        _fail(connection, item.run_id, "sparse encoding failed", None)
-        return None
-    if len(results) != 1 or results[0].error or results[0].vector is None:
-        _error(item, "sparse encoding failed")
-        _fail(connection, item.run_id, "sparse encoding failed", None)
-        return None
-    return item, dense, results[0].vector
-
-
 def _store_text(
     connection: Connection,
     store: ChunkStore,
     clients: TextClients,
     item: _Item,
     dense: tuple[float, ...],
-    sparse: SparseVector,
 ) -> bool:
     metadata = _passed_metadata(clients)
     point = ChunkPoint(
         point_id=chunk_point_id(item.event_id),
-        vectors=named_vector_map(text=dense, bm25=sparse),
+        vectors=named_vector_map(text=dense),
         payload=_payload(item, metadata),
     )
     try:
@@ -411,8 +315,8 @@ def _store_text(
 
 def _upsert_text(store: ChunkStore, point: ChunkPoint) -> None:
     names = set(point.vectors)
-    if "text" not in names or "bm25" not in names or names <= {"audio"}:
-        raise StoreError("refusing a point that is not a text and bm25 upsert")
+    if "text" not in names or "bm25" in names or names <= {"audio"}:
+        raise StoreError("refusing a point that is not a text upsert")
     store.upsert(point)
 
 

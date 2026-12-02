@@ -1,8 +1,8 @@
 """Settings for the Delibero process.
 
 The process reads ``DELIBERO_DATABASE_URL``, the embedding model id, the
-sparse encoder id, the prompt version, and ``LOG_LEVEL``. It has no setting
-that selects the producer's database or object storage.
+prompt version, and ``LOG_LEVEL``. It has no setting that selects the
+producer's database, a sparse encoder, or object storage.
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ class Settings:
 
     database_url: str
     embedding_model_id: str
-    sparse_encoder_id: str
     prompt_version: str
 
     @classmethod
@@ -49,7 +48,6 @@ class Settings:
         return cls(
             database_url=_database_url(source),
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
-            sparse_encoder_id=_required(source, "DELIBERO_SPARSE_ENCODER_ID"),
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
         )
 
