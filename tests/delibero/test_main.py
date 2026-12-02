@@ -15,6 +15,9 @@ MAIN = ROOT / "delibero" / "src" / "delibero" / "main.py"
 _READY = {
     "LOG_LEVEL": "INFO",
     "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
+    "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
+    "DELIBERO_SPARSE_ENCODER_ID": "bm25",
+    "DELIBERO_PROMPT_VERSION": "prompt-1",
 }
 
 
@@ -119,6 +122,9 @@ def test_unreachable_database_exits_without_logging_the_password(
         {
             "LOG_LEVEL": "INFO",
             "DELIBERO_DATABASE_URL": "postgresql://delibero:super-secret@127.0.0.1:1/delibero",
+            "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
+            "DELIBERO_SPARSE_ENCODER_ID": "bm25",
+            "DELIBERO_PROMPT_VERSION": "prompt-1",
         }
     )
 

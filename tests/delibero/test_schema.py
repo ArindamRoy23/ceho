@@ -222,7 +222,18 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
         .set(username=_ROLE, password=_ROLE_PASSWORD)
         .render_as_string(hide_password=False)
     )
-    assert run({"LOG_LEVEL": "INFO", "DELIBERO_DATABASE_URL": runtime_url}) == 0
+    assert (
+        run(
+            {
+                "LOG_LEVEL": "INFO",
+                "DELIBERO_DATABASE_URL": runtime_url,
+                "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
+                "DELIBERO_SPARSE_ENCODER_ID": "bm25",
+                "DELIBERO_PROMPT_VERSION": "prompt-1",
+            }
+        )
+        == 0
+    )
     engine = create_database_engine(runtime_url)
     try:
         with engine.connect() as connection:
