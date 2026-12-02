@@ -10,7 +10,7 @@ It is open source, and built to be extended. Pipelines, models, and agents are c
 ## Use cases
 
 - **Meeting assistant.** Follow a live meeting and surface what people need while it is still going.
-- **Sensemaker.** Turn a conversation into cited, revisable knowledge: memories, topics, and answers that still point at the turns they came from. See [docs/sensemaker/PRD.md](docs/sensemaker/PRD.md).
+- **Delibero.** Turn a conversation into cited, revisable knowledge: memories, topics, and answers that still point at the turns they came from. See [docs/delibero/PRD.md](docs/delibero/PRD.md).
 - **Video analyst.** Watch a video stream and report on what is happening as it unfolds.
 
 How work is tracked, and how the functional and technical manual stays current, is in [docs/contributions.md](docs/contributions.md).

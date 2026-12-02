@@ -331,7 +331,9 @@ shape and the remaining schema work.
 
 Alembic autogenerate and `alembic check` compare only the `ceho_core` schema.
 Extensions such as pgmq own their schemas, and `public` holds
-`alembic_version`.
+`alembic_version`. Delibero keeps a separate Alembic history and does not
+migrate this schema. Its process and store are in the
+[Delibero low-level design](../../delibero/low-level-design.md).
 
 ### Current state
 
