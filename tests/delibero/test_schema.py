@@ -228,6 +228,8 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
                 "LOG_LEVEL": "INFO",
                 "DELIBERO_DATABASE_URL": runtime_url,
                 "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
+                "DELIBERO_LLM_MODEL": "openrouter/test-model",
+                "OPENROUTER_API_KEY": "test-key",
                 "DELIBERO_PROMPT_VERSION": "prompt-1",
             }
         )

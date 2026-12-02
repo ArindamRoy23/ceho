@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, control-plane store, the ingest run, the vectorize step, and the memory step. Finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -20,7 +20,9 @@ A third package that held only the logger was rejected for this slice. The logge
 
 `DELIBERO_DATABASE_URL` is the only database setting. There is no fallback to `DATABASE_URL`. A missing, empty, or whitespace value fails startup with `DELIBERO_DATABASE_URL must be configured`. A value that is not an absolute `postgresql` or `postgres` URI fails with `DELIBERO_DATABASE_URL must be an absolute postgresql URI`.
 
-`DELIBERO_EMBEDDING_MODEL_ID` and `DELIBERO_PROMPT_VERSION` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. They are identifiers copied onto the chunk. They do not choose a vendor. BM25 is not a process setting. Qdrant scores it from a full-text index on the payload `quote`. There is no object-storage setting on this process. The text path never receives one.
+`DELIBERO_EMBEDDING_MODEL_ID`, `DELIBERO_LLM_MODEL`, `OPENROUTER_API_KEY`, and `DELIBERO_PROMPT_VERSION` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. `LLM_MODEL` is accepted only when `DELIBERO_LLM_MODEL` is unset. The two model ids are LiteLLM model names, including the `openrouter/` prefix. They are copied onto the points they produce. The key is not copied.
+
+Text embeddings call `litellm.embedding`. Agent calls are Pydantic AI agents whose model is `LiteLLMModel` from `pydantic-ai-litellm`, so the chat completion goes through the same LiteLLM SDK. Pydantic AI's `LiteLLMProvider` is not used: that client talks to a proxy and does not embed. Audio embedding stays on the audio port. LiteLLM's embedding API is text. Sparse `bm25` on a memory point is a local term-frequency vector, not a model call, so there is still no sparse-encoder setting. Qdrant scores chunk quotes from a full-text index on the payload `quote`. There is no object-storage setting on this process. The text path never receives one.
 
 The Alembic environment reads that same variable and ignores `DATABASE_URL`. Hot's history stays in `public.alembic_version` and migrates only `ceho_core`. Delibero's history is `delibero.alembic_version`. The two histories can sit on one Postgres instance during development and cannot revise each other. The operator command is:
 
@@ -147,6 +149,18 @@ The Qdrant request shape lives in `delibero.qdrant`. The collection is `chunks`.
 
 Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `byte_count`. They do not carry the quote or a storage credential. `vectorize started`, `point stored`, and `step done` are INFO. `item retried` and `audio failed` are WARNING. `vectorize failed` is ERROR. This module does not exit the process.
 
+## Memory
+
+`remember` in `delibero.memory` claims a `memory` step only when the chunk point exists and every smaller `turn_index` of that session, starting at 0, already has a ready session memory. A later turn is left `pending` with `attempt_count` still 0. Another session in the same call is not held. `turn_index` comes from the event payload. The first turn is index 0 and runs with no previous memory.
+
+The previous session memory is the ready `kind=session` point for that tenant, project, and session with the greatest `bus_msg_id`. Points that are not ready, or that belong to another session, are not that input. The agent also receives ready points of this tenant and project. A point from another tenant or project is not included. The agent is a Pydantic AI agent. Tests pass a double that returns the draft. The live agent is `pydantic_memory_model`, and its completion goes through LiteLLM.
+
+The draft is the object in the high-level design. Unknown fields are rejected. Validation compares the draft to the chunk before any memory write: the session, the turn, and the span match; the session memory cites only this turn; there is at most one user memory and its speaker is the turn's speaker; a `hot_user_id` is stored only when the event already linked that speaker, and a different value from the model fails the call. Omission is filled from the link. The server sets `kind`. A failure writes nothing and retries the call once. The second failure marks the step `failed` with `memory call failed`, `memory validation failed`, `embedding failed`, or `point was not acknowledged`.
+
+A passing call embeds the memory text through the text embedder, one call per chunk, not as part of the quote batch. It upserts the session point, then the optional user point, and waits for acknowledgement. The point id is a UUIDv5 of the event id, the kind, and the speaker id under `uuid5(NAMESPACE_URL, "delibero/memories")`. Named vectors are dense `text` and sparse `bm25`. The payload is `kind`, `text`, `tenant_id`, `project_id`, `session_id`, `chunk_id`, `speaker_id`, `hot_user_id` when the user point has a link, `event_id`, `bus_msg_id`, `ready=false`, and `model_id`, `prompt_version`, `validation_passed`. The step stores the same three metadata fields. `model_id` is the chat model. The chunk point is not changed. `latest_bus_msg_id` is not moved. A rejected user-point write leaves the step not `done`.
+
+Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `speaker_id`. They do not carry the memory text or the key. `memory started`, `point stored`, `step done`, and `memory call completed` are INFO. `item retried` is WARNING. `memory failed` and `embedding failed` are ERROR. This module does not exit the process.
+
 ## What this slice does not decide
 
-Memory points, finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
+Memory points are written with `ready=false`. Finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.

@@ -79,3 +79,7 @@ exclude = [
 [[tool.mypy.overrides]]
 module = ["aiortc", "aiortc.*", "av", "av.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pydantic_ai_litellm", "pydantic_ai_litellm.*"]
+ignore_missing_imports = true

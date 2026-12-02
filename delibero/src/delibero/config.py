@@ -1,8 +1,8 @@
 """Settings for the Delibero process.
 
-The process reads ``DELIBERO_DATABASE_URL``, the embedding model id, the
-prompt version, and ``LOG_LEVEL``. It has no setting that selects the
-producer's database, a sparse encoder, or object storage.
+The process reads ``DELIBERO_DATABASE_URL``, the LiteLLM model ids, the
+OpenRouter key, the prompt version, and ``LOG_LEVEL``. It has no setting
+that selects the producer's database, a sparse encoder, or object storage.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ class Settings:
 
     database_url: str
     embedding_model_id: str
+    llm_model: str
+    openrouter_api_key: str
     prompt_version: str
 
     @classmethod
@@ -48,6 +50,8 @@ class Settings:
         return cls(
             database_url=_database_url(source),
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
+            llm_model=_llm_model(source),
+            openrouter_api_key=_required(source, "OPENROUTER_API_KEY"),
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
         )
 
@@ -58,6 +62,17 @@ def log_level(environment: Mapping[str, str]) -> str:
     if name not in LOG_LEVELS:
         raise ConfigurationError(INVALID_LOG_LEVEL)
     return name
+
+
+def _llm_model(environment: Mapping[str, str]) -> str:
+    """The chat model. ``DELIBERO_LLM_MODEL`` wins over ``LLM_MODEL``."""
+    named = environment.get("DELIBERO_LLM_MODEL", "").strip()
+    if named:
+        return named
+    alias = environment.get("LLM_MODEL", "").strip()
+    if alias:
+        return alias
+    raise ConfigurationError("DELIBERO_LLM_MODEL must be configured")
 
 
 def _required(environment: Mapping[str, str], name: str) -> str:
