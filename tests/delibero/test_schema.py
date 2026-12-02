@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import logging
-import os
-from collections.abc import Iterator
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
 from alembic.config import Config
-from delibero.db import create_database_engine, postgres_driver_url
+from delibero.db import create_database_engine
 from delibero.main import run
-from dotenv import load_dotenv
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -22,48 +18,6 @@ from alembic import command
 ROOT = Path(__file__).resolve().parents[2]
 _ROLE = "delibero_runtime"
 _ROLE_PASSWORD = "delibero-runtime"
-
-
-@pytest.fixture
-def delibero_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """Create an empty database and point Delibero at it."""
-    load_dotenv()
-    admin_url = os.environ.get("DATABASE_URL", "").strip()
-    if not admin_url:
-        pytest.skip("DATABASE_URL is not set")
-    admin = create_database_engine(admin_url)
-    admin.update_execution_options(isolation_level="AUTOCOMMIT")
-    try:
-        with admin.connect() as connection:
-            connection.execute(text("SELECT 1"))
-    except Exception as error:
-        admin.dispose()
-        pytest.skip(f"PostgreSQL is not reachable: {error}")
-    name = f"delibero_{uuid4().hex[:12]}"
-    producer_before = _schema_names(admin)
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}" TEMPLATE template0'))
-    url = (
-        make_url(postgres_driver_url(admin_url))
-        .set(database=name)
-        .render_as_string(hide_password=False)
-    )
-    monkeypatch.setenv("DELIBERO_DATABASE_URL", url)
-    try:
-        yield url
-    finally:
-        with admin.connect() as connection:
-            connection.execute(
-                text(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-                    "WHERE datname = :name AND pid <> pg_backend_pid()"
-                ),
-                {"name": name},
-            )
-            connection.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
-            connection.execute(text(f"DROP ROLE IF EXISTS {_ROLE}"))
-        assert _schema_names(admin) == producer_before
-        admin.dispose()
 
 
 def test_upgrade_creates_the_schemas_and_a_second_upgrade_does_nothing(
@@ -87,7 +41,7 @@ def test_upgrade_creates_the_schemas_and_a_second_upgrade_does_nothing(
                     "WHERE table_schema = 'delibero' AND table_type = 'BASE TABLE' "
                     "ORDER BY table_name"
                 )
-            ).scalars().all() == ["alembic_version", "project"]
+            ).scalars().all() == ["alembic_version", "ingest_run", "ingest_step", "project"]
             assert (
                 connection.execute(
                     text(
@@ -278,6 +232,65 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
             )
             with pytest.raises(DBAPIError):
                 connection.execute(text("SELECT * FROM producer_probe.secret"))
+    finally:
+        engine.dispose()
+
+
+def test_ingest_constraints_and_indexes_match_the_revision(delibero_database: str) -> None:
+    command.upgrade(_alembic_config(), "head")
+    engine = create_database_engine(delibero_database)
+    try:
+        with engine.connect() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = 'delibero' AND tablename = 'ingest_run' "
+                    "ORDER BY indexname"
+                )
+            ).scalars().all() == ["ingest_run_event_id_key", "ingest_run_pkey"]
+            assert connection.execute(
+                text(
+                    "SELECT indexname FROM pg_indexes "
+                    "WHERE schemaname = 'delibero' AND tablename = 'ingest_step' "
+                    "ORDER BY indexname"
+                )
+            ).scalars().all() == ["ingest_step_pkey"]
+            assert connection.execute(
+                text(
+                    "SELECT conname FROM pg_constraint "
+                    "WHERE conrelid = 'delibero.ingest_run'::regclass ORDER BY conname"
+                )
+            ).scalars().all() == [
+                "ingest_run_event_id_check",
+                "ingest_run_event_id_key",
+                "ingest_run_event_type_check",
+                "ingest_run_pkey",
+                "ingest_run_project_id_fkey",
+                "ingest_run_session_id_check",
+                "ingest_run_status_check",
+            ]
+            assert connection.execute(
+                text(
+                    "SELECT conname FROM pg_constraint "
+                    "WHERE conrelid = 'delibero.ingest_step'::regclass ORDER BY conname"
+                )
+            ).scalars().all() == [
+                "ingest_step_attempt_count_check",
+                "ingest_step_pkey",
+                "ingest_step_run_id_fkey",
+                "ingest_step_status_check",
+                "ingest_step_step_check",
+            ]
+            forbidden = connection.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'delibero' "
+                    "AND table_name IN ('ingest_run', 'ingest_step') "
+                    "AND column_name IN "
+                    "('quote', 'vector', 'payload', 'text', 'embedding', 'audio')"
+                )
+            ).all()
+            assert forbidden == []
     finally:
         engine.dispose()
 

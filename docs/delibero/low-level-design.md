@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process and control-plane store. The pipeline, Qdrant, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, control-plane store, and the ingest run. Vectorize, memory, finalize, Qdrant, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -41,24 +41,24 @@ The entrypoint calls `configure` once, after `LOG_LEVEL` is accepted and before 
 
 ## The control-plane schema
 
-Four schemas, and one table.
+Four schemas. The pipeline tables live in `delibero`. A feature issue adds tables in its own schema and does not add a table to `delibero`. The pipeline does not add a table to a feature schema.
 
 | Schema | What it holds now |
 | --- | --- |
-| `delibero` | `project` |
+| `delibero` | `project`, `ingest_run`, `ingest_step` |
 | `delibero_topic` | nothing |
 | `delibero_ask` | nothing |
 | `delibero_vote` | nothing |
 
-The empty schemas are created in this revision on purpose. A feature issue adds tables in its own schema. It does not add a table to `delibero`, and the pipeline does not add a table to a feature schema. Creating the schemas now makes that mistake a review failure instead of a later migration that has to move rows.
+The empty schemas were created with `project` on purpose. Creating them there makes a feature table in `delibero` a review failure instead of a later migration that has to move rows.
 
-`delibero.project` is one row per hot project. The first event for a project will insert it. That insert is a later issue. The table is here so the insert has a target that does not copy hot's project.
+`delibero.project` is one row per hot project. The listener inserts it on the first event for that project, in the same transaction as the run. The insert does not copy hot's project and does not set `latest_bus_msg_id`.
 
 | Column | Type | Why |
 | --- | --- | --- |
 | `project_id` | text, primary key | The hot project id, copied as text. It is not a foreign key. Delibero must not require hot's tables to be present, and a hot id is not a bigint in this design. |
 | `tenant_id` | text, not null | The tenant on the event. Same reason. |
-| `latest_bus_msg_id` | bigint, null | Null until a run finishes. Nothing in this slice writes it. A later finalize advances it only when the new id is greater. |
+| `latest_bus_msg_id` | bigint, null | Null until a run finishes. Accepting a run does not write it, including when the column is already set. A later finalize advances it only when the new id is greater. |
 | `updated_at` | timestamptz, not null, default `now()` | Maintained by `delibero.set_updated_at` on update. Autogenerate drops triggers, so the revision creates the function and `project_set_updated_at` by hand. |
 
 `btrim(project_id) <> ''` and `btrim(tenant_id) <> ''` reject empty and whitespace-only ids. A null `project_id` fails the primary key. A null `tenant_id` fails the not-null constraint. Ids that are not UUIDs are stored as given. Delibero does not look them up in hot.
@@ -67,6 +67,66 @@ There is no quote column, no vector column, and no user column. The quote will l
 
 The runtime role on `DELIBERO_DATABASE_URL` is expected to hold rights on these four schemas and no rights on producer schemas. The application does not issue a query against `ceho_core`. Privilege is what makes a shared Postgres instance safe. A role that can also read `ceho_core` is the wrong role for this URL.
 
+## Accepting a bus message
+
+`accept_message` in `delibero.ingest` is the only writer of a new run. The process does not poll the bus yet. The caller hands over one mapping and the configured tenant. The mapping carries `bus_msg_id`, `event_id`, `event_type`, `tenant_id`, `project_id`, an optional `session_id`, and a `payload` object. The listener reads that mapping. It does not import `ceho.hot` or `ceho.models`, and it does not open a connection of its own, so it cannot reach the producer's database.
+
+`bus_msg_id` has to be an `int`. A bool, a float, or a string is not a run. `event_id`, `event_type`, `project_id`, and `tenant_id` are stored as stripped text. A missing tenant, a blank id, or any tenant other than the configured one writes no project and no run. A project row that already belongs to the other tenant is left as it was.
+
+One transaction inserts the project if it is new, then the run, then every step. The project insert is `ON CONFLICT DO NOTHING` on `project_id`, so a later event does not change `tenant_id` or `latest_bus_msg_id`. `bus_msg_id` is the primary key and `event_id` is unique across projects. Either conflict rolls the transaction back, including a project insert that happened in that same transaction. That rollback is the success path for a redelivery: no second run, and `on_accepted` is not called. The bus keeps the message and clears it on its own retention. A failed insert that is not a duplicate leaves the transaction rolled back so the message can be read again.
+
+`new` is inserted `done` when the event is valid and `failed`, with `last_error`, when it is not. Later steps are inserted `pending` only for an accepted run. A failed run has no later step, so nothing on it can be claimed, and `finished_at` stays null. `attempt_count` starts at 0. Step `metadata` stays `{}`. There is no quote column, no vector column, and no payload column. `last_error` is a fixed phrase. It does not repeat the quote.
+
+The step list is chosen from the event type:
+
+| Event | Steps |
+| --- | --- |
+| `transcript.created` | `new`, `vectorize`, `memory`, `finalize` |
+| `turn.revised` whose quote changed, or whose chunk is missing | `new`, `vectorize`, `memory`, `finalize` |
+| `turn.revised` whose stored quote is unchanged | `new`, `finalize` |
+| `turn.retracted`, `session.removed` | `new`, `delete`, `finalize` |
+| `principal.removed`, `membership.changed`, `session.opened`, `session.closed` | `new`, `finalize` |
+
+An unknown type is a failed run with only `new`. It is not the short list. `principal.removed` stores a null `session_id` and still inserts the project when the event has one. A turn's `session_id` is taken from the message, then from the payload. `turn_id`, `speaker`, `text`, `start`, and `end` are required for `transcript.created` and `turn.revised`. `start` equal to `end` is valid. `end` before `start` is not. A media pointer is optional. When `media_object_id` is set, both offsets are required, neither may be negative, and the end offset may not precede the start. Offsets without a media id are rejected. The text path does not read object storage.
+
+Quote changes go through `ChunkPoints.quote_for_turn`. The listener compares that string to the payload `text`. No point means the quote changed. The real point store is the vectorizer. This slice tests the port with a fake.
+
+`claim_next` claims one `pending` step of an `accepted` run whose earlier steps are all `done`, and only when `attempt_count` is 0. The update adds one to `attempt_count` and leaves the status `pending`, because the check constraint has no claimed value. A second update matches zero rows. The statement locks the candidate with `FOR UPDATE SKIP LOCKED`, so one of two workers wins. Earlier and later are the ranks `new`, then `vectorize` or `delete`, then `memory`, then `finalize`. A step behind a `pending` or `failed` predecessor is not claimable. A `done` step is not claimed again. A failed run is not claimed.
+
+`record_step_failure` marks that pending step `failed`, sets `last_error`, and leaves the run `accepted`. It does not move `latest_bus_msg_id`. The attempt budget that turns a retryable failure into a failed run, and the point deletion that follows, belong to finalize. This slice does not write Qdrant and does not publish.
+
+Logs on this path carry `bus_msg_id`, `event_id`, `event_type`, `project_id`, and `tenant_id`. They do not carry the quote. `run accepted` is INFO. `run rejected` is WARNING. A duplicate is DEBUG, `run already recorded`. A handler failure is ERROR, `step failed`.
+
+### `delibero.ingest_run`
+
+One row per recorded message. A duplicate key is not a second row.
+
+| Column | Type | Why |
+| --- | --- | --- |
+| `bus_msg_id` | bigint, primary key | The bus message id. It is not a turn id. The same id again conflicts and returns. |
+| `event_id` | text, unique, not blank | Hot can send the same event under a new message id. Uniqueness is global, not per project. |
+| `event_type` | text, not blank | The type on the message, including an unknown type that was rejected. |
+| `project_id` | text, references `delibero.project` | The hot project id. No `ON DELETE` action. |
+| `session_id` | text, null | Set when the event has one. Null for `principal.removed`. Blank is rejected. |
+| `status` | `accepted`, `done`, or `failed` | `accepted` is a run whose later steps may still be pending. `done` is unused until finalize. |
+| `created_at` | timestamptz, default `now()` | Set on insert. |
+| `finished_at` | timestamptz, null | Stays null in this slice. Finalize is what finishes a run. |
+
+### `delibero.ingest_step`
+
+One row per step. The primary key is `(run_id, step)`, so a second `vectorize` row for the same run conflicts.
+
+| Column | Type | Why |
+| --- | --- | --- |
+| `run_id` | bigint, references `ingest_run.bus_msg_id` | The message this step belongs to. |
+| `step` | `new`, `vectorize`, `memory`, `delete`, or `finalize` | The pipeline step. |
+| `status` | `pending`, `done`, or `failed` | `new` starts `done` or `failed`. The others start `pending`. |
+| `attempt_count` | int, default 0, check `>= 0` | A claim increments it from 0. That is the claim. |
+| `metadata` | jsonb, default `{}` | Empty in this slice. Vectorize and memory will record model fields here later. |
+| `last_error` | text, null | Set when the step is `failed`. |
+
+The checks are written by hand in the revision. No index was added for the claim query. PostgreSQL indexes are `ingest_run_pkey`, `ingest_run_event_id_key`, and `ingest_step_pkey`. The schema test names those and no others.
+
 ## What this slice does not decide
 
-Ingest, the step machine, chunk vectors, memory, finalize, removal, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. This document grows when those issues land. It does not copy their acceptance criteria.
+Chunk vectors, memory, finishing a run, advancing `latest_bus_msg_id`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. This document grows when those issues land. It does not copy their acceptance criteria.
