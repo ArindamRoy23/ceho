@@ -6,6 +6,15 @@
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
+## Access presentation
+
+`delibero.access.Principal` is the project-scoped presentation verified by hot's
+transport. `require_project_member` checks it before a feature handler reads or
+writes data and returns only the presented hot user id. A missing or blank
+identity, tenant or project mismatch, non-member, and removed principal all
+raise the same `AccessDenied("access denied")` result. The gate neither reads
+hot's database nor keeps a user or membership table.
+
 ## Why a separate process
 
 A person asks, votes, or opens a report after the live session. That work has to start on a machine where the live session runtime is not installed. The only process that existed before this package was hot. Putting Delibero's rows in `ceho_core`, or importing `ceho.hot`, would make the cold product require the producer.
