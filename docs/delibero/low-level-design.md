@@ -2,7 +2,11 @@
 
 ## Status and scope
 
-**Status:** Process, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, control-plane store, the ingest run, the vectorize step, and
+the worker orchestration port. Memory, finalize, Ask, topic reports, and the
+experimental vote are not built yet. Their behavior stays in the
+[high-level design](high-level-design.md). This document is where the
+implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -98,6 +102,26 @@ Quote changes go through `ChunkPoints.quote_for_turn`. The listener compares tha
 `record_step_failure` marks that pending step `failed`, sets `last_error`, and leaves the run `accepted`. It does not move `latest_bus_msg_id`. The attempt budget that turns a retryable failure into a failed run, and the point deletion that follows, belong to finalize. This slice does not write Qdrant and does not publish.
 
 Logs on this path carry `bus_msg_id`, `event_id`, `event_type`, `project_id`, and `tenant_id`. They do not carry the quote. `run accepted` is INFO. `run rejected` is WARNING. A duplicate is DEBUG, `run already recorded`. A handler failure is ERROR, `step failed`.
+
+## Worker orchestration
+
+`delibero.orchestrator.run_iteration` is the process boundary between a retained
+bus event and pipeline handlers. The bus and handlers are ports: a bus read
+returns one mapping without archiving it, and each handler receives the database
+connection and claimed step, never a producer database connection or a copied
+quote. The iteration accepts at most one visible message, then claims and
+dispatches eligible work until it is stopped or no claim remains. A successful
+handler has its claimed `pending` step marked `done`; a raised handler records a
+failed step and does not claim its successor. A read or acceptance failure is
+logged and leaves the message for its visibility timeout.
+
+Before a single-worker process starts claiming work,
+`reset_pending_attempts` sets a pending step of an accepted run back to attempt
+zero. This releases a claim held by a stopped process. The handler must remain
+idempotent because it can be called again after an external write completed
+before its step was marked done. The process settings now require
+`DELIBERO_TENANT_ID` and `DELIBERO_BUS_URL`; `DELIBERO_POLL_INTERVAL_SECONDS`
+defaults to one second and rejects non-positive or non-finite values.
 
 ### `delibero.ingest_run`
 

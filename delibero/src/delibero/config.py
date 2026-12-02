@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from math import isfinite
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -33,6 +34,9 @@ class Settings:
     database_url: str
     embedding_model_id: str
     prompt_version: str
+    tenant_id: str
+    bus_url: str
+    poll_interval_seconds: float
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Settings:
@@ -49,6 +53,9 @@ class Settings:
             database_url=_database_url(source),
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
+            tenant_id=_required(source, "DELIBERO_TENANT_ID"),
+            bus_url=_required(source, "DELIBERO_BUS_URL"),
+            poll_interval_seconds=_poll_interval(source),
         )
 
 
@@ -77,3 +84,16 @@ def _database_url(environment: Mapping[str, str]) -> str:
     if not postgresql or not parsed.netloc:
         raise ConfigurationError("DELIBERO_DATABASE_URL must be an absolute postgresql URI")
     return value
+
+
+def _poll_interval(environment: Mapping[str, str]) -> float:
+    value = environment.get("DELIBERO_POLL_INTERVAL_SECONDS", "1").strip()
+    try:
+        interval = float(value)
+    except ValueError as error:
+        raise ConfigurationError(
+            "DELIBERO_POLL_INTERVAL_SECONDS must be a positive number"
+        ) from error
+    if not isfinite(interval) or interval <= 0:
+        raise ConfigurationError("DELIBERO_POLL_INTERVAL_SECONDS must be a positive number")
+    return interval

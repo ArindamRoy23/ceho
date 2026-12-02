@@ -12,12 +12,18 @@ def test_settings_read_only_the_delibero_database_url() -> None:
     assert settings.database_url == "postgresql://delibero:secret@db/delibero"
     assert settings.embedding_model_id == "text-model"
     assert settings.prompt_version == "prompt-1"
+    assert settings.tenant_id == "tenant-1"
+    assert settings.bus_url == "pgmq://published-events"
+    assert settings.poll_interval_seconds == 1.0
     assert not hasattr(settings, "producer_database_url")
     assert not hasattr(settings, "sparse_encoder_id")
     assert set(Settings.__dataclass_fields__) == {
         "database_url",
         "embedding_model_id",
         "prompt_version",
+        "tenant_id",
+        "bus_url",
+        "poll_interval_seconds",
     }
 
 
@@ -41,6 +47,22 @@ def test_database_url_must_be_a_postgresql_uri() -> None:
         match="DELIBERO_DATABASE_URL must be an absolute postgresql URI",
     ):
         Settings.from_environment(_environment(DELIBERO_DATABASE_URL="localhost/delibero"))
+
+
+@pytest.mark.parametrize("name", ["DELIBERO_TENANT_ID", "DELIBERO_BUS_URL"])
+@pytest.mark.parametrize("value", ["", "   "])
+def test_missing_worker_setting_names_the_setting(name: str, value: str) -> None:
+    with pytest.raises(ConfigurationError, match=f"^{name} must be configured$"):
+        Settings.from_environment(_environment(**{name: value}))
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "not-a-number", "inf"])
+def test_invalid_poll_interval_names_the_setting(value: str) -> None:
+    with pytest.raises(
+        ConfigurationError,
+        match="^DELIBERO_POLL_INTERVAL_SECONDS must be a positive number$",
+    ):
+        Settings.from_environment(_environment(DELIBERO_POLL_INTERVAL_SECONDS=value))
 
 
 @pytest.mark.parametrize(
@@ -82,6 +104,8 @@ def _environment(**overrides: str) -> dict[str, str]:
         "DATABASE_URL": "postgresql://ceho:ceho@db/ceho",
         "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
         "DELIBERO_PROMPT_VERSION": "prompt-1",
+        "DELIBERO_TENANT_ID": "tenant-1",
+        "DELIBERO_BUS_URL": "pgmq://published-events",
     }
     values.update(overrides)
     return values
