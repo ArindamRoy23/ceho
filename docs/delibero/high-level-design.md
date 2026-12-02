@@ -82,7 +82,7 @@ The quote, the speaker, the time span, and the media pointer live on the chunk p
 
 ### Text and audio vectors
 
-A chunk is one Qdrant point. Its id is a UUIDv5 of the event id, so a retry overwrites the same point. Named vectors are `text`, `bm25`, and, when the media pointer is present, `audio`. The dense vectors are never concatenated. `bm25` is the sparse vector Ask uses for lexical match. The payload carries the tenant, the project, the session, the speaker, the turns, the quote, the time span, the media pointer, the event id, the bus message id, and `ready`.
+A chunk is one Qdrant point. Its id is a UUIDv5 of the event id, so a retry overwrites the same point. Named dense vectors are `text` and, when the media pointer is present, `audio`. The dense vectors are never concatenated. Lexical match is a BM25 full-text index on the payload `quote`. Qdrant keeps that index. The vectorizer does not store a sparse vector. The payload carries the tenant, the project, the session, the speaker, the turns, the quote, the time span, the media pointer, the event id, the bus message id, and `ready`.
 
 The vectorize step upserts the point with `ready = false` and may omit `audio`. The audio vector is an update of that named vector on the same point. A full upsert that sent only `audio` would clear `text`, so the audio stage does not do that. A turn with no media pointer stays text-only. `ready` becomes true only in finalize.
 
@@ -146,7 +146,7 @@ A published turn, and a revision whose quote changed, runs `new`, then `vectoriz
 
 Two collections. Search reads points with `ready = true`.
 
-`chunks`. The point id is a UUIDv5 of the event id. Named vectors are dense `text`, sparse `bm25`, and optional dense `audio`. The payload is `tenant_id`, `project_id`, `session_id`, `speaker_id`, `turns`, `quote`, `start_at`, `end_at`, the media pointer, `event_id`, `bus_msg_id`, and `ready`.
+`chunks`. The point id is a UUIDv5 of the event id. Named vectors are dense `text` and optional dense `audio`. BM25 is a full-text index on the payload `quote`. The payload is `tenant_id`, `project_id`, `session_id`, `speaker_id`, `turns`, `quote`, `start_at`, `end_at`, the media pointer, `event_id`, `bus_msg_id`, and `ready`.
 
 `memories`. The point id is a UUIDv5 of the event id, the kind, and the speaker id. Named vectors are dense `text` and sparse `bm25`. The payload is `kind` (`session` or `user`), `text`, `tenant_id`, `project_id`, `session_id`, `chunk_id`, `speaker_id`, `hot_user_id`, the step metadata, `event_id`, `bus_msg_id`, and `ready`.
 
@@ -375,7 +375,7 @@ The keys live inside the sentence node. They are not a child table, and they are
 
 Ask answers one question across a project. It reads only what the pipeline has finished: turns whose text vector is stored and whose memory has been written, and the deletions the pipeline has applied.
 
-Retrieval is one hybrid query on the `chunks` collection, filtered to `ready` points in the project. One leg is the sparse `bm25` vector. The other is the dense `text` vector. The lists are merged, and the model answers from those hits. A turn whose run is not `done` is not a candidate. A later leg may search the `audio` vector on the same point. That leg is not part of this retrieval.
+Retrieval is one hybrid query on the `chunks` collection, filtered to `ready` points in the project. One leg is a BM25 text query on the payload `quote`. The other is the dense `text` vector. The lists are merged, and the model answers from those hits. A turn whose run is not `done` is not a candidate. A later leg may search the `audio` vector on the same point. That leg is not part of this retrieval.
 
 The answer cites a transcript turn or a session memory, the same two kinds as a topic sentence. A later finished run advances `latest_bus_msg_id` and leaves the answer as written. The answer is latest while the project's latest id is not greater. A person gets a new answer by asking again.
 

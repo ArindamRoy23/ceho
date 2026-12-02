@@ -7,17 +7,18 @@ from delibero.config import INVALID_LOG_LEVEL, ConfigurationError, Settings, log
 
 
 def test_settings_read_only_the_delibero_database_url() -> None:
-    settings = Settings.from_environment(
-        {
-            "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
-            "DATABASE_URL": "postgresql://ceho:ceho@db/ceho",
-        }
-    )
+    settings = Settings.from_environment(_environment())
 
     assert settings.database_url == "postgresql://delibero:secret@db/delibero"
+    assert settings.embedding_model_id == "text-model"
+    assert settings.prompt_version == "prompt-1"
     assert not hasattr(settings, "producer_database_url")
-    assert "database_url" in Settings.__dataclass_fields__
-    assert len(Settings.__dataclass_fields__) == 1
+    assert not hasattr(settings, "sparse_encoder_id")
+    assert set(Settings.__dataclass_fields__) == {
+        "database_url",
+        "embedding_model_id",
+        "prompt_version",
+    }
 
 
 @pytest.mark.parametrize("value", ["", "   ", "\n"])
@@ -28,7 +29,7 @@ def test_missing_database_url_names_the_setting(value: str) -> None:
 
 def test_sqlalchemy_postgresql_url_is_accepted() -> None:
     settings = Settings.from_environment(
-        {"DELIBERO_DATABASE_URL": "postgresql+psycopg://delibero:secret@db/delibero"}
+        _environment(DELIBERO_DATABASE_URL="postgresql+psycopg://delibero:secret@db/delibero")
     )
 
     assert settings.database_url.startswith("postgresql+psycopg://")
@@ -39,7 +40,20 @@ def test_database_url_must_be_a_postgresql_uri() -> None:
         ConfigurationError,
         match="DELIBERO_DATABASE_URL must be an absolute postgresql URI",
     ):
-        Settings.from_environment({"DELIBERO_DATABASE_URL": "localhost/delibero"})
+        Settings.from_environment(_environment(DELIBERO_DATABASE_URL="localhost/delibero"))
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("DELIBERO_EMBEDDING_MODEL_ID", "DELIBERO_EMBEDDING_MODEL_ID must be configured"),
+        ("DELIBERO_PROMPT_VERSION", "DELIBERO_PROMPT_VERSION must be configured"),
+    ],
+)
+@pytest.mark.parametrize("value", ["", "   "])
+def test_missing_model_setting_names_the_setting(name: str, message: str, value: str) -> None:
+    with pytest.raises(ConfigurationError, match=f"^{message}$"):
+        Settings.from_environment(_environment(**{name: value}))
 
 
 def test_explicit_mapping_does_not_load_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,3 +74,14 @@ def test_log_level_defaults_to_info() -> None:
 def test_unknown_log_level_names_the_allowed_set(value: str) -> None:
     with pytest.raises(ConfigurationError, match=f"^{INVALID_LOG_LEVEL}$"):
         log_level({"LOG_LEVEL": value})
+
+
+def _environment(**overrides: str) -> dict[str, str]:
+    values = {
+        "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
+        "DATABASE_URL": "postgresql://ceho:ceho@db/ceho",
+        "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
+        "DELIBERO_PROMPT_VERSION": "prompt-1",
+    }
+    values.update(overrides)
+    return values

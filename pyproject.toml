@@ -65,7 +65,16 @@ check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true
 pretty = true
-exclude = ["^\\.venv/", "^docs/", "^\\.devcontainer/", "^\\.github/"]
+exclude = [
+    "^\\.venv/",
+    "^docs/",
+    "^\\.devcontainer/",
+    "^\\.github/",
+    # Alembic loads these by path. Both trees contain env.py, and mypy would
+    # treat each one as the top-level module "env".
+    "^alembic/env\\.py$",
+    "^delibero/alembic/env\\.py$",
+]
 
 [[tool.mypy.overrides]]
 module = ["aiortc", "aiortc.*", "av", "av.*"]

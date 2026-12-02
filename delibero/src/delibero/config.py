@@ -1,7 +1,8 @@
 """Settings for the Delibero process.
 
-The process reads ``DELIBERO_DATABASE_URL`` and ``LOG_LEVEL``. It has no
-setting that selects the producer's database.
+The process reads ``DELIBERO_DATABASE_URL``, the embedding model id, the
+prompt version, and ``LOG_LEVEL``. It has no setting that selects the
+producer's database, a sparse encoder, or object storage.
 """
 
 from __future__ import annotations
@@ -23,9 +24,15 @@ class ConfigurationError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    """The database this process opens, and nothing from the producer."""
+    """The database and the model ids this process is configured with.
+
+    Object storage credentials are not settings of the text path. The audio
+    reader is supplied to the audio stage by the caller.
+    """
 
     database_url: str
+    embedding_model_id: str
+    prompt_version: str
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Settings:
@@ -38,7 +45,11 @@ class Settings:
             source: Mapping[str, str] = os.environ
         else:
             source = environment
-        return cls(database_url=_database_url(source))
+        return cls(
+            database_url=_database_url(source),
+            embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
+            prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
+        )
 
 
 def log_level(environment: Mapping[str, str]) -> str:
@@ -47,6 +58,13 @@ def log_level(environment: Mapping[str, str]) -> str:
     if name not in LOG_LEVELS:
         raise ConfigurationError(INVALID_LOG_LEVEL)
     return name
+
+
+def _required(environment: Mapping[str, str], name: str) -> str:
+    value = environment.get(name, "").strip()
+    if not value:
+        raise ConfigurationError(f"{name} must be configured")
+    return value
 
 
 def _database_url(environment: Mapping[str, str]) -> str:

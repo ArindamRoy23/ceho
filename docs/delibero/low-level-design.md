@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, control-plane store, and the ingest run. Vectorize, memory, finalize, Qdrant, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -19,6 +19,8 @@ A third package that held only the logger was rejected for this slice. The logge
 ## Why its own database
 
 `DELIBERO_DATABASE_URL` is the only database setting. There is no fallback to `DATABASE_URL`. A missing, empty, or whitespace value fails startup with `DELIBERO_DATABASE_URL must be configured`. A value that is not an absolute `postgresql` or `postgres` URI fails with `DELIBERO_DATABASE_URL must be an absolute postgresql URI`.
+
+`DELIBERO_EMBEDDING_MODEL_ID` and `DELIBERO_PROMPT_VERSION` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. They are identifiers copied onto the chunk. They do not choose a vendor. BM25 is not a process setting. Qdrant scores it from a full-text index on the payload `quote`. There is no object-storage setting on this process. The text path never receives one.
 
 The Alembic environment reads that same variable and ignores `DATABASE_URL`. Hot's history stays in `public.alembic_version` and migrates only `ceho_core`. Delibero's history is `delibero.alembic_version`. The two histories can sit on one Postgres instance during development and cannot revise each other. The operator command is:
 
@@ -122,11 +124,29 @@ One row per step. The primary key is `(run_id, step)`, so a second `vectorize` r
 | `step` | `new`, `vectorize`, `memory`, `delete`, or `finalize` | The pipeline step. |
 | `status` | `pending`, `done`, or `failed` | `new` starts `done` or `failed`. The others start `pending`. |
 | `attempt_count` | int, default 0, check `>= 0` | A claim increments it from 0. That is the claim. |
-| `metadata` | jsonb, default `{}` | Empty in this slice. Vectorize and memory will record model fields here later. |
+| `metadata` | jsonb, default `{}` | Empty until vectorize. A finished vectorize step stores `model_id`, `prompt_version`, and `validation_passed`. An audio failure adds `audio_error` on that same object. |
 | `last_error` | text, null | Set when the step is `failed`. |
 
 The checks are written by hand in the revision. No index was added for the claim query. PostgreSQL indexes are `ingest_run_pkey`, `ingest_run_event_id_key`, and `ingest_step_pkey`. The schema test names those and no others.
 
+## Vectorize
+
+`vectorize` in `delibero.vectorize` claims each supplied message's `vectorize` step and reads the quote from that message. The quote is not in PostgreSQL. The handler does not import `ceho.hot` or `ceho.models`, and it does not open object storage for a turn with no media pointer.
+
+One batch call embeds every claimed quote, including quotes from different sessions. Each point is then upserted on its own and the write waits for acknowledgement. A failed item is removed from the batch and retried once, as its own call. The other items are still stored. A second failure marks that step `failed`, sets `last_error` to `embedding failed` or `point was not acknowledged`, and does not mark the point `ready`. `latest_bus_msg_id` is not updated.
+
+The point id is `uuid5` of the event id under the namespace `uuid5(NAMESPACE_URL, "delibero/chunks")`. A later vectorize of the same event id overwrites that point. A different event id is a different point, even when `session_id` and `turn_id` match. The named dense vector is `text`. Optional `audio` is the same kind of named vector. They are not concatenated. Lexical match is Qdrant's BM25 full-text index on the payload field `quote`. The vectorize step does not build or store a sparse vector. The payload is `tenant_id`, `project_id`, `session_id`, `speaker_id`, `turns` (one `session_id` and `turn_id` pair), `quote`, `start_at`, `end_at`, `event_id`, `bus_msg_id`, `ready=false`, and the same `model_id`, `prompt_version`, and `validation_passed` stored on the step. A media pointer adds `media_object_id`, `media_start_offset_ms`, and `media_end_offset_ms` as they arrived. The handler does not invent a bucket path.
+
+The step is marked `done` after the text point is acknowledged. Memory can be claimed then. `ready` stays false until finalize.
+
+Audio runs only after that, and only when the payload has a media pointer. The reader is called with the hot `media_object_id` and the two offsets. The embedding of those bytes is applied with `update_vector` of the named vector `audio`. That call does not upsert the point. A full upsert whose body contained only `audio` is refused before it is sent. A read error, a timeout, empty bytes, or an audio-write that is not acknowledged records `audio_error` on the step metadata, writes no `audio` vector, and leaves the step `done`.
+
+A payload whose tenant or project differs from the run row writes no point. An empty quote, a missing speaker, a missing turn pair, or an end before the start fails the step with `validation_passed` false. PostgreSQL gains no quote column and no vector column.
+
+The Qdrant request shape lives in `delibero.qdrant`. The collection is `chunks`. Its named vectors are dense `text` and dense `audio`. Upsert is `PUT /collections/chunks/points?wait=true` and carries `text` only. The BM25 index is `PUT /collections/chunks/index?wait=true` on the payload field `quote`, with text scoring type `bm25`. The audio update is `PUT /collections/chunks/points/vectors?wait=true` and its body is only the `audio` vector. A response that is not acknowledged raises, and a failed text upsert leaves the step unfinished.
+
+Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `byte_count`. They do not carry the quote or a storage credential. `vectorize started`, `point stored`, and `step done` are INFO. `item retried` and `audio failed` are WARNING. `vectorize failed` is ERROR. This module does not exit the process.
+
 ## What this slice does not decide
 
-Chunk vectors, memory, finishing a run, advancing `latest_bus_msg_id`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. This document grows when those issues land. It does not copy their acceptance criteria.
+Memory points, finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
