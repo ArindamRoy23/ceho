@@ -149,7 +149,16 @@ Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `
 
 ## Memory
 
-`write_memory` in `delibero.memory` runs one Pydantic AI agent call per vectorized chunk after the `vectorize` step is `done` and the chunk point exists with `ready=false`. The audio vector is not a gate. LiteLLM and Pydantic AI adapters live in their own module `delibero.llm`: `PydanticAIMemoryCaller` wraps `pydantic_ai_litellm.LiteLLMModel` configured with `DELIBERO_LLM_MODEL`, and `LiteLLMTextEmbedder` wraps `litellm.embedding` using `DELIBERO_EMBEDDING_MODEL_ID`. LiteLLM autodetects provider credentials from the environment. Pydantic AI's HTTP `LiteLLMProvider` is not used. Control-plane reads and step updates in `delibero.memory` use SQLAlchemy statements against the mapped models (`Project`, `IngestRun`, `IngestStep`).
+`write_memory` in `delibero.memory` runs one Pydantic AI agent call per vectorized chunk after the `vectorize` step is `done` and the chunk point exists with `ready=false`. The audio vector is not a gate. Concerns are split into dedicated modules:
+
+- `delibero.embeddings` (`LiteLLMTextEmbedder`) wraps `litellm.embedding` using `DELIBERO_EMBEDDING_MODEL_ID` with no dependency on memory orchestration.
+- `delibero.memory.types` defines domain dataclasses, errors, protocols, and deterministic memory point IDs.
+- `delibero.memory.browser` enforces tenant, project, and `ready=true` filtering on Qdrant reads and session turn ordering.
+- `delibero.memory.agent` (`PydanticAIMemoryCaller`) wraps `pydantic_ai_litellm.LiteLLMModel` configured with `DELIBERO_LLM_MODEL` and registers the scoped browse tools. LiteLLM autodetects provider credentials from the environment. Pydantic AI's HTTP `LiteLLMProvider` is not used.
+- `delibero.memory.validation` performs pure model-response validation against chunk identity.
+- `delibero.memory.points` extracts chunk context, builds local BM25 sparse vectors, and constructs `MemoryPoint` objects.
+- `delibero.memory.repository` executes SQLAlchemy statements against the mapped models (`Project`, `IngestRun`, `IngestStep`) for run loading and step transitions.
+- `delibero.memory.pipeline` orchestrates `write_memory`.
 
 Per-session ordering follows `turn_index` (the producer sequence, 0-based). Turn index 0 runs with no previous session memory. A later `turn_index` waits until every smaller index in the same tenant, project, and session has a `ready=true` session memory, without holding other sessions. The previous session memory passed to the agent is the `ready=true` session memory with the greatest `bus_msg_id` for that session. Tool queries (`browse_chunks` and `browse_memories`) are wrapped in `ScopedBrowser`, which filters every returned point to `ready=true` and the run's tenant and project.
 

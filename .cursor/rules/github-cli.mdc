@@ -1,0 +1,23 @@
+---
+description: Use the GitHub CLI for every GitHub task; never the GitHub MCP
+alwaysApply: true
+---
+
+# GitHub CLI
+
+Use the `gh` CLI through the shell for every GitHub task: issues, pull requests, reviews, checks, releases, and repository metadata. If given a GitHub URL, use `gh` to read it.
+
+Do not call the GitHub MCP (`project-0-ceho-github` or any other GitHub MCP namespace), including discovery of those tools.
+
+```bash
+# ❌ BAD — GitHub MCP
+# CallDynamicTool namespace=project-0-ceho-github toolName=create_pull_request
+
+# ✅ GOOD — GitHub CLI
+gh pr create --title "the pr title" --body "$(cat <<'EOF'
+## Summary
+...
+
+EOF
+)"
+```

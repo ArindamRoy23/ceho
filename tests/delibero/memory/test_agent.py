@@ -1,20 +1,19 @@
-"""LiteLLM embedding and Pydantic AI memory agent adapters."""
+"""Pydantic AI memory agent adapter tests."""
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
-import pytest
-from delibero.llm import LiteLLMTextEmbedder, PydanticAIMemoryCaller
-from delibero.memory import ChunkContext, MemoryPoint, MemoryRequest, ScopedBrowser
-from delibero.vectorize import ChunkPoint, EmbedError, chunk_point_id
+from delibero.memory.agent import PydanticAIMemoryCaller
+from delibero.memory.browser import ScopedBrowser
+from delibero.memory.types import ChunkContext, MemoryPoint, MemoryRequest
+from delibero.vectorize import ChunkPoint, chunk_point_id
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-ROOT = Path(__file__).resolve().parents[2]
-LLM = ROOT / "delibero" / "src" / "delibero" / "llm.py"
-_EMBED_MODEL = "openrouter/openai/text-embedding-3-small"
+ROOT = Path(__file__).resolve().parents[3]
+AGENT = ROOT / "delibero" / "src" / "delibero" / "memory" / "agent.py"
 _LLM_MODEL = "openrouter/anthropic/claude-3.5-sonnet"
 
 
@@ -55,8 +54,8 @@ class _EmptyMemories:
         return []
 
 
-def test_llm_module_uses_litellm_sdk_and_not_pydantic_ai_litellm_provider() -> None:
-    source = LLM.read_text()
+def test_agent_module_uses_litellm_model_and_not_litellm_provider() -> None:
+    source = AGENT.read_text()
     tree = ast.parse(source)
     modules = [
         node.module
@@ -66,41 +65,6 @@ def test_llm_module_uses_litellm_sdk_and_not_pydantic_ai_litellm_provider() -> N
     assert "ceho.hot" not in modules
     assert "ceho.models" not in modules
     assert "LiteLLMProvider" not in source
-
-
-def test_litellm_embedder_autodetects_env_key_when_not_passed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recorded: list[dict[str, object]] = []
-
-    def fake_embedding(**kwargs: object) -> dict[str, object]:
-        recorded.append(dict(kwargs))
-        return {
-            "data": [
-                {"index": 1, "embedding": [0.3, 0.4]},
-                {"index": 0, "embedding": [0.1, 0.2]},
-            ]
-        }
-
-    monkeypatch.setattr("litellm.embedding", fake_embedding)
-    embedder = LiteLLMTextEmbedder(model_id=_EMBED_MODEL)
-    results = embedder.embed(["one", "two"])
-
-    assert len(recorded) == 1
-    assert recorded[0] == {"model": _EMBED_MODEL, "input": ["one", "two"]}
-    assert "api_key" not in recorded[0]
-    assert [item.vector for item in results] == [(0.1, 0.2), (0.3, 0.4)]
-
-
-def test_litellm_embedder_wraps_provider_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail(**kwargs: object) -> object:
-        raise RuntimeError("missing provider key")
-
-    monkeypatch.setattr("litellm.embedding", fail)
-    embedder = LiteLLMTextEmbedder(model_id=_EMBED_MODEL)
-
-    with pytest.raises(EmbedError, match="embedding failed"):
-        embedder.embed(["one"])
 
 
 def test_pydantic_ai_caller_registers_scoped_browse_tools() -> None:

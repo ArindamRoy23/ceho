@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
-from delibero.memory import MemoryPoint
+from delibero.memory.types import MemoryPoint
 from delibero.vectorize import ChunkPoint, StoreError
 
 COLLECTION = "chunks"

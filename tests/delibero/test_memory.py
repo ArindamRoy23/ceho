@@ -13,11 +13,11 @@ from delibero.db import create_database_engine
 from delibero.ingest import accept_message, claim_next
 from delibero.memory import (
     ChunkContext,
+    MemoryBrowser,
     MemoryCallError,
     MemoryPoint,
     MemoryRequest,
     MemoryValidationError,
-    ScopedBrowser,
     bm25_sparse_vector,
     memory_point_id,
     validate_memory_response,
@@ -42,7 +42,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 ROOT = Path(__file__).resolve().parents[2]
-MEMORY = ROOT / "delibero" / "src" / "delibero" / "memory.py"
+MEMORY_DIR = ROOT / "delibero" / "src" / "delibero" / "memory"
 _TENANT = "tenant-1"
 _PROJECT = "project-1"
 _SESSION = "session-1"
@@ -231,7 +231,7 @@ class FixedCaller:
         self.browsed_chunks: list[list[ChunkPoint]] = []
         self.browsed_memories: list[list[MemoryPoint]] = []
 
-    def generate(self, request: MemoryRequest, browser: ScopedBrowser) -> object:
+    def generate(self, request: MemoryRequest, browser: MemoryBrowser) -> object:
         self.requests.append(request)
         if self.browse_on_call:
             self.browsed_chunks.append(list(browser.browse_chunks()))
@@ -264,17 +264,18 @@ class _Response:
 
 
 def test_memory_module_does_not_import_hot_or_litellm_provider() -> None:
-    source = MEMORY.read_text()
-    tree = ast.parse(source)
-    modules = [
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module is not None
-    ]
-    assert "ceho.hot" not in modules
-    assert "ceho.models" not in modules
-    assert "LiteLLMProvider" not in source
-    assert "DATABASE_URL" not in source
+    for path in sorted(MEMORY_DIR.glob("*.py")):
+        source = path.read_text()
+        tree = ast.parse(source)
+        modules = [
+            node.module
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module is not None
+        ]
+        assert "ceho.hot" not in modules
+        assert "ceho.models" not in modules
+        assert "LiteLLMProvider" not in source
+        assert "DATABASE_URL" not in source
 
 
 def test_bm25_sparse_vector_is_local_and_deterministic() -> None:
