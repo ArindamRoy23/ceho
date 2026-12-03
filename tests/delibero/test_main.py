@@ -17,6 +17,8 @@ _READY = {
     "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
     "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
     "DELIBERO_PROMPT_VERSION": "prompt-1",
+    "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
+    "OPENROUTER_API_KEY": "sk-or-test",
 }
 
 
@@ -123,12 +125,15 @@ def test_unreachable_database_exits_without_logging_the_password(
             "DELIBERO_DATABASE_URL": "postgresql://delibero:super-secret@127.0.0.1:1/delibero",
             "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
             "DELIBERO_PROMPT_VERSION": "prompt-1",
+            "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
+            "OPENROUTER_API_KEY": "sk-or-secret",
         }
     )
 
     assert code == 1
     err = capsys.readouterr().err
     assert "super-secret" not in err
+    assert "sk-or-secret" not in err
     error = _line(err, "process exiting")
     assert error["level"] == "CRITICAL"
     assert error["error"] == "database unreachable"

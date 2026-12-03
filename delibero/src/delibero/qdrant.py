@@ -12,9 +12,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
+from delibero.memory import MemoryPoint
 from delibero.vectorize import ChunkPoint, StoreError
 
 COLLECTION = "chunks"
+MEMORIES_COLLECTION = "memories"
 QUOTE_FIELD = "quote"
 
 
@@ -124,3 +126,61 @@ def update_vector_body(
 def _require_ack(response: QdrantResponse) -> None:
     if response.status_code >= 300 or not response.acknowledged:
         raise StoreError("point was not acknowledged")
+
+
+class QdrantMemoryStore:
+    """Upsert memory points with dense ``text`` and sparse ``bm25`` vectors only."""
+
+    def __init__(
+        self,
+        transport: QdrantTransport,
+        *,
+        collection: str = MEMORIES_COLLECTION,
+    ) -> None:
+        self._transport = transport
+        self._collection = collection
+
+    def upsert(self, point: MemoryPoint) -> None:
+        """Store one memory point and wait until Qdrant acknowledges it."""
+        response = self._transport.request(
+            "PUT",
+            memories_upsert_path(self._collection),
+            memories_upsert_body(point),
+        )
+        _require_ack(response)
+
+
+def memories_collection_spec(*, text_size: int) -> dict[str, object]:
+    """Named dense ``text`` and sparse ``bm25`` vectors for ``memories``. No ``audio``."""
+    return {
+        "vectors": {
+            "text": {"size": text_size, "distance": "Cosine"},
+        },
+        "sparse_vectors": {
+            "bm25": {"modifier": "idf"},
+        },
+    }
+
+
+def memories_upsert_path(collection: str = MEMORIES_COLLECTION) -> str:
+    """The full-point path for memories. The write waits for acknowledgement."""
+    return f"/collections/{collection}/points?wait=true"
+
+
+def memories_upsert_body(point: MemoryPoint) -> dict[str, object]:
+    """One memory point with dense ``text`` and sparse ``bm25`` vectors only."""
+    return {
+        "points": [
+            {
+                "id": point.point_id,
+                "vector": {
+                    "text": [float(value) for value in point.dense_text],
+                    "bm25": {
+                        "indices": list(point.sparse_bm25.indices),
+                        "values": [float(value) for value in point.sparse_bm25.values],
+                    },
+                },
+                "payload": dict(point.payload),
+            }
+        ]
+    }
