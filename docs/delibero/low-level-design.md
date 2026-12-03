@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, control-plane store, the ingest run, the vectorize step, and the finalize step. Memory, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -147,6 +147,18 @@ The Qdrant request shape lives in `delibero.qdrant`. The collection is `chunks`.
 
 Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `byte_count`. They do not carry the quote or a storage credential. `vectorize started`, `point stored`, and `step done` are INFO. `item retried` and `audio failed` are WARNING. `vectorize failed` is ERROR. This module does not exit the process.
 
+## Finalize and attempt budget
+
+`finalize_run` in `delibero.finalize` finishes an accepted run once every earlier step (`new`, `vectorize`, `memory`, `delete`) is `done`. PostgreSQL and Qdrant do not share a transaction, so Qdrant always runs first and waits for acknowledgement (`wait=true`).
+
+`QdrantFinalizeStore` in `delibero.qdrant` sets `ready=true` across `chunks` and `memories` with `POST /collections/{collection}/points/payload?wait=true` filtered strictly by exact `event_id` (`event_id_filter`). A point whose quote merely contains the id stays `ready=false`. Only after Qdrant acknowledges does one PostgreSQL transaction mark `finalize` `done`, set `ingest_run.status = 'done'` and `finished_at = now()`, and advance `delibero.project.latest_bus_msg_id` with `WHERE project_id = :project_id AND (latest_bus_msg_id IS NULL OR latest_bus_msg_id < :run_id)`. A smaller or equal id matches zero rows, so `latest_bus_msg_id` never moves backward and `updated_at` is not bumped unnecessarily.
+
+If Qdrant does not acknowledge `set_ready`, the PostgreSQL transaction does not run. If the process crashes after Qdrant acknowledges and before PostgreSQL commits, retrying `finalize_run` idempotently sets `ready=true` again and commits once. Search queries use `ready_search_filter`, which always includes `ready=true` so unfinished points are invisible.
+
+The attempt budget for a retryable step is 5 (`MAX_ATTEMPTS = 5`). `claim_retryable_step` claims a pending step whose predecessors are `done` and whose `attempt_count < 5`, incrementing `attempt_count`. `handle_step_failure` leaves the step `pending` (retryable) and the run `accepted` while `attempt_count < 5`, keeping points and `latest_bus_msg_id` unchanged. On the fifth failure (`attempt_count >= 5`), it deletes points by exact `event_id` across `chunks` and `memories` (`POST /collections/{collection}/points/delete?wait=true`), waits for acknowledgement, and only then marks the step and run `failed` with `finished_at = now()` while leaving `latest_bus_msg_id` unchanged. If deletion is not acknowledged, the run stays `accepted` so deletion retries. `delete_failed_run_points` repeats deletion idempotently.
+
+Logs on this path carry `bus_msg_id`, `event_id`, `project_id`, and `attempt_count`, and omit point payloads.
+
 ## What this slice does not decide
 
-Memory points, finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
+Memory points, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
