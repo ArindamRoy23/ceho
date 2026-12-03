@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, control-plane store, the ingest run, the vectorize step, and the access gate. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -147,6 +147,16 @@ The Qdrant request shape lives in `delibero.qdrant`. The collection is `chunks`.
 
 Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `byte_count`. They do not carry the quote or a storage credential. `vectorize started`, `point stored`, and `step done` are INFO. `item retried` and `audio failed` are WARNING. `vectorize failed` is ERROR. This module does not exit the process.
 
+## Access enforcement
+
+`delibero.access` enforces project access strictly from the verified login presentation hot supplies on each request (`PresentedPrincipal`). Delibero has no user table, no membership table, and no foreign key to hot's account schema. `principal.removed` and `membership.changed` bus events run through `new` and `finalize` so `latest_bus_msg_id` can advance, without creating any access row or modifying stored feature records.
+
+`require_project_access(principal, *, tenant_id, project_id)` verifies that the presentation is present, not marked `removed`, carries non-empty `tenant_id` and `hot_user_id`, matches the target `tenant_id`, and maps `project_id` to `True` in `project_memberships`. On success it returns an immutable `AuthorizedCaller` containing only the presented ids.
+
+`guarded_entrypoint` wraps every topic, Ask, and vote handler so `require_project_access` runs before any store read or write, strips any spoofed `hot_user_id`, `user_id`, `tenant_id`, `project_id`, or `member` keys from the request body, and maps both `AccessDenied` and `ResourceNotFound` to the identical `DenialResponse(status_code=404, body={"detail": "not found"})` with no document, quote, score, or bus id. `assert_entrypoints_guarded` verifies that feature routes are wrapped by the gate.
+
+Denial logs record `project_id` and `hot_user_id` at WARNING and omit document or quote content.
+
 ## What this slice does not decide
 
-Memory points, finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
+Memory points, finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
