@@ -7,15 +7,17 @@ producer's database, a sparse encoder, or object storage.
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 INVALID_LOG_LEVEL = "LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL"
+DEFAULT_POLL_INTERVAL_SECONDS = 1.0
 
 
 class ConfigurationError(ValueError):
@@ -24,7 +26,7 @@ class ConfigurationError(ValueError):
 
 @dataclass(frozen=True)
 class Settings:
-    """The database and the model ids this process is configured with.
+    """The database, tenant, bus, and model ids this process is configured with.
 
     Object storage credentials are not settings of the text path. The audio
     reader is supplied to the audio stage by the caller.
@@ -33,6 +35,9 @@ class Settings:
     database_url: str
     embedding_model_id: str
     prompt_version: str
+    tenant_id: str
+    bus_url: str = field(repr=False)
+    poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Settings:
@@ -49,6 +54,9 @@ class Settings:
             database_url=_database_url(source),
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
+            tenant_id=_required(source, "DELIBERO_TENANT_ID"),
+            bus_url=_required(source, "DELIBERO_BUS_URL"),
+            poll_interval_seconds=_poll_interval(source),
         )
 
 
@@ -65,6 +73,24 @@ def _required(environment: Mapping[str, str], name: str) -> str:
     if not value:
         raise ConfigurationError(f"{name} must be configured")
     return value
+
+
+def _poll_interval(environment: Mapping[str, str]) -> float:
+    raw = environment.get("DELIBERO_POLL_INTERVAL_SECONDS")
+    if raw is None:
+        return DEFAULT_POLL_INTERVAL_SECONDS
+    stripped = raw.strip()
+    if not stripped:
+        raise ConfigurationError("DELIBERO_POLL_INTERVAL_SECONDS must be a positive number")
+    try:
+        parsed = float(stripped)
+    except ValueError as error:
+        raise ConfigurationError(
+            "DELIBERO_POLL_INTERVAL_SECONDS must be a positive number"
+        ) from error
+    if not math.isfinite(parsed) or parsed <= 0:
+        raise ConfigurationError("DELIBERO_POLL_INTERVAL_SECONDS must be a positive number")
+    return parsed
 
 
 def _database_url(environment: Mapping[str, str]) -> str:

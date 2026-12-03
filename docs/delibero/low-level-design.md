@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -20,7 +20,7 @@ A third package that held only the logger was rejected for this slice. The logge
 
 `DELIBERO_DATABASE_URL` is the only database setting. There is no fallback to `DATABASE_URL`. A missing, empty, or whitespace value fails startup with `DELIBERO_DATABASE_URL must be configured`. A value that is not an absolute `postgresql` or `postgres` URI fails with `DELIBERO_DATABASE_URL must be an absolute postgresql URI`.
 
-`DELIBERO_EMBEDDING_MODEL_ID` and `DELIBERO_PROMPT_VERSION` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. They are identifiers copied onto the chunk. They do not choose a vendor. BM25 is not a process setting. Qdrant scores it from a full-text index on the payload `quote`. There is no object-storage setting on this process. The text path never receives one.
+`DELIBERO_EMBEDDING_MODEL_ID`, `DELIBERO_PROMPT_VERSION`, `DELIBERO_TENANT_ID`, and `DELIBERO_BUS_URL` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. `DELIBERO_POLL_INTERVAL_SECONDS` defaults to `1.0` when unset and rejects non-positive or non-numeric values with `DELIBERO_POLL_INTERVAL_SECONDS must be a positive number`. Embedding and prompt ids are identifiers copied onto the chunk. They do not choose a vendor. BM25 is not a process setting. Qdrant scores it from a full-text index on the payload `quote`. There is no object-storage setting on this process. The text path never receives one.
 
 The Alembic environment reads that same variable and ignores `DATABASE_URL`. Hot's history stays in `public.alembic_version` and migrates only `ceho_core`. Delibero's history is `delibero.alembic_version`. The two histories can sit on one Postgres instance during development and cannot revise each other. The operator command is:
 
@@ -31,7 +31,7 @@ DELIBERO_DATABASE_URL=postgresql://ceho:ceho@postgres:5432/delibero \
 
 The version table lives in the `delibero` schema so `public` gains no Delibero table. `env.py` creates that schema before Alembic creates the version table. A downgrade drops `project` and the feature schemas and leaves `delibero`, because dropping it would drop the version table while Alembic is still using it.
 
-Startup does not call `metadata.create_all()` and does not run Alembic. The revision is the only creator of the tables. Startup opens an engine, runs `SELECT 1`, and logs `process ready`. It does not bind a socket. Later issues add the bus loop to this process.
+Startup does not call `metadata.create_all()` and does not run Alembic. The revision is the only creator of the tables. Startup opens an engine, runs `SELECT 1`, logs `process ready`, resets leftover `attempt_count` on pending steps of accepted runs back to 0, and enters the poll loop until stopped by `SIGINT` or `SIGTERM`. It does not bind a product HTTP socket.
 
 A driver error is logged as `database check failed` with the exception class name and no traceback. The psycopg message repeats the URL, password included. The entrypoint then logs `process exiting` with `error=database unreachable` and returns exit code 1. The connection attempt gives up after five seconds.
 
@@ -146,6 +146,16 @@ A payload whose tenant or project differs from the run row writes no point. An e
 The Qdrant request shape lives in `delibero.qdrant`. The collection is `chunks`. Its named vectors are dense `text` and dense `audio`. Upsert is `PUT /collections/chunks/points?wait=true` and carries `text` only. The BM25 index is `PUT /collections/chunks/index?wait=true` on the payload field `quote`, with text scoring type `bm25`. The audio update is `PUT /collections/chunks/points/vectors?wait=true` and its body is only the `audio` vector. A response that is not acknowledged raises, and a failed text upsert leaves the step unfinished.
 
 Logs on this path carry `event_id`, `bus_msg_id`, `session_id`, `turn_id`, and `byte_count`. They do not carry the quote or a storage credential. `vectorize started`, `point stored`, and `step done` are INFO. `item retried` and `audio failed` are WARNING. `vectorize failed` is ERROR. This module does not exit the process.
+
+## Worker loop and orchestration
+
+`delibero.worker` runs the single-process ingest loop. `BusReader` reads at most one visible message per iteration. The edge implementation `PgmqBusReader` reads from `DELIBERO_BUS_URL` via `pgmq.read` with a visibility timeout and never archives or deletes messages; retention clears them. Neither `worker.py` nor `main.py` imports `ceho.hot` or `ceho.models`, and neither queries `ceho_core`.
+
+On startup, before the first claim, `reset_stale_claims` sets `attempt_count = 0` for any `pending` step belonging to an `accepted` run whose `attempt_count > 0`, recovering claims orphaned by a previous crash.
+
+Each call to `run_iteration` reads one message from `BusReader`, hands it to `accept_message` for `DELIBERO_TENANT_ID`, and then loops calling `claim_next` and dispatching the claimed `(run_id, step)` to `StepHandlers` (`vectorize`, `memory`, `delete`, `finalize`). A handler never receives a copy of the quote from PostgreSQL. When a handler returns, `mark_step_done` updates that pending step to `done` without touching `metadata` or `latest_bus_msg_id`, making the next step claimable. When a handler raises, `record_step_failure` marks the step `failed` and leaves the run `accepted` so later steps of that run are blocked while other accepted runs continue. Bus read errors are logged and the loop continues. Stop signals let an in-flight handler finish and mark its step `done` before exiting 0 without claiming another step.
+
+Logs on this path carry `bus_msg_id`, `event_id`, `event_type`, `project_id`, `tenant_id`, and `step`, and omit quotes and bus URL credentials.
 
 ## What this slice does not decide
 

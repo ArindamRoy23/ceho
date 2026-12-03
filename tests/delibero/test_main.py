@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,8 @@ _READY = {
     "DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero",
     "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
     "DELIBERO_PROMPT_VERSION": "prompt-1",
+    "DELIBERO_TENANT_ID": "tenant-1",
+    "DELIBERO_BUS_URL": "pgmq://ceho",
 }
 
 
@@ -32,14 +35,21 @@ def test_valid_settings_configure_logging_before_opening_the_database(
         order.append(f"engine:{database_url}")
         return _Engine()
 
+    def fake_iteration(*args: object, **kwargs: object) -> bool:
+        order.append("iteration")
+        return False
+
     monkeypatch.setattr("delibero.main.configure", configure)
     monkeypatch.setattr("delibero.main.create_database_engine", create_database_engine)
     monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+    monkeypatch.setattr("delibero.main.reset_stale_claims", lambda connection: 0)
+    monkeypatch.setattr("delibero.main.run_iteration", fake_iteration)
 
-    assert run(_READY) == 0
+    assert run(_READY, bus=_EmptyBus(), max_iterations=1) == 0
     assert order == [
         "configure:{'CEHO_LOG_LEVEL': 'INFO'}",
         "engine:postgresql://delibero:secret@db/delibero",
+        "iteration",
     ]
 
 
@@ -61,8 +71,10 @@ def test_startup_does_not_create_tables_or_listen(
     monkeypatch.setattr("delibero.main.configure", lambda environment: None)
     monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())
     monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+    monkeypatch.setattr("delibero.main.reset_stale_claims", lambda connection: 0)
+    monkeypatch.setattr("delibero.main.run_iteration", lambda *args, **kwargs: False)
 
-    assert run(_READY) == 0
+    assert run(_READY, bus=_EmptyBus(), max_iterations=1) == 0
     assert created is False
     source = MAIN.read_text()
     tree = ast.parse(source)
@@ -123,12 +135,15 @@ def test_unreachable_database_exits_without_logging_the_password(
             "DELIBERO_DATABASE_URL": "postgresql://delibero:super-secret@127.0.0.1:1/delibero",
             "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
             "DELIBERO_PROMPT_VERSION": "prompt-1",
+            "DELIBERO_TENANT_ID": "tenant-1",
+            "DELIBERO_BUS_URL": "postgresql://bus:bus-secret@127.0.0.1:1/bus",
         }
     )
 
     assert code == 1
     err = capsys.readouterr().err
     assert "super-secret" not in err
+    assert "bus-secret" not in err
     error = _line(err, "process exiting")
     assert error["level"] == "CRITICAL"
     assert error["error"] == "database unreachable"
@@ -143,16 +158,69 @@ def test_ready_log_follows_a_successful_check(
 ) -> None:
     monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())
     monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+    monkeypatch.setattr("delibero.main.reset_stale_claims", lambda connection: 0)
+    monkeypatch.setattr("delibero.main.run_iteration", lambda *args, **kwargs: False)
 
-    assert run(_READY) == 0
+    stop = threading.Event()
+    stop.set()
+    assert run(_READY, bus=_EmptyBus(), stop_event=stop) == 0
     line = _line(capsys.readouterr().err, "process ready")
     assert line["level"] == "INFO"
     assert line["logger"] == "delibero.main"
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("DELIBERO_TENANT_ID", ""),
+        ("DELIBERO_TENANT_ID", "   "),
+        ("DELIBERO_BUS_URL", ""),
+        ("DELIBERO_BUS_URL", "   "),
+    ],
+)
+def test_missing_worker_setting_exits_before_loop(
+    name: str,
+    value: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    entered = False
+
+    def fail_loop(*args: object, **kwargs: object) -> bool:
+        nonlocal entered
+        entered = True
+        return False
+
+    monkeypatch.setattr("delibero.main.run_iteration", fail_loop)
+    env = dict(_READY)
+    env[name] = value
+
+    assert run(env) == 1
+    assert entered is False
+    error = _line(capsys.readouterr().err, "process exiting")
+    assert error["level"] == "CRITICAL"
+    assert name in str(error["error"])
+
+
+class _EmptyBus:
+    def read_one(self) -> None:
+        return None
+
+
 class _Engine:
+    def connect(self) -> _ConnCtx:
+        return _ConnCtx()
+
     def dispose(self) -> None:
         """The startup path always disposes the engine it opened."""
+
+
+class _ConnCtx:
+    def __enter__(self) -> object:
+        return object()
+
+    def __exit__(self, *args: object) -> None:
+        return None
 
 
 def _line(err: str, msg: str) -> dict[str, object]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import pytest
@@ -222,6 +223,8 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
         .set(username=_ROLE, password=_ROLE_PASSWORD)
         .render_as_string(hide_password=False)
     )
+    stop = threading.Event()
+    stop.set()
     assert (
         run(
             {
@@ -229,7 +232,10 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
                 "DELIBERO_DATABASE_URL": runtime_url,
                 "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
                 "DELIBERO_PROMPT_VERSION": "prompt-1",
-            }
+                "DELIBERO_TENANT_ID": "tenant-1",
+                "DELIBERO_BUS_URL": "pgmq://ceho",
+            },
+            stop_event=stop,
         )
         == 0
     )
