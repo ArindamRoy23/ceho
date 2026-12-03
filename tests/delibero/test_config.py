@@ -13,16 +13,14 @@ def test_settings_read_only_the_delibero_database_url() -> None:
     assert settings.embedding_model_id == "text-model"
     assert settings.prompt_version == "prompt-1"
     assert settings.llm_model_id == "openrouter/anthropic/claude-3.5-sonnet"
-    assert settings.openrouter_api_key == "sk-or-test"
-    assert "sk-or-test" not in repr(settings)
     assert not hasattr(settings, "producer_database_url")
     assert not hasattr(settings, "sparse_encoder_id")
+    assert not hasattr(settings, "openrouter_api_key")
     assert set(Settings.__dataclass_fields__) == {
         "database_url",
         "embedding_model_id",
         "prompt_version",
         "llm_model_id",
-        "openrouter_api_key",
     }
 
 
@@ -54,7 +52,6 @@ def test_database_url_must_be_a_postgresql_uri() -> None:
         ("DELIBERO_EMBEDDING_MODEL_ID", "DELIBERO_EMBEDDING_MODEL_ID must be configured"),
         ("DELIBERO_PROMPT_VERSION", "DELIBERO_PROMPT_VERSION must be configured"),
         ("DELIBERO_LLM_MODEL", "DELIBERO_LLM_MODEL must be configured"),
-        ("OPENROUTER_API_KEY", "OPENROUTER_API_KEY must be configured"),
     ],
 )
 @pytest.mark.parametrize("value", ["", "   "])
@@ -90,7 +87,6 @@ def _environment(**overrides: str) -> dict[str, str]:
         "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
         "DELIBERO_PROMPT_VERSION": "prompt-1",
         "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
-        "OPENROUTER_API_KEY": "sk-or-test",
     }
     values.update(overrides)
     return values

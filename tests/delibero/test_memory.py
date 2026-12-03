@@ -13,12 +13,10 @@ from delibero.db import create_database_engine
 from delibero.ingest import accept_message, claim_next
 from delibero.memory import (
     ChunkContext,
-    LiteLLMTextEmbedder,
     MemoryCallError,
     MemoryPoint,
     MemoryRequest,
     MemoryValidationError,
-    PydanticAIMemoryCaller,
     ScopedBrowser,
     bm25_sparse_vector,
     memory_point_id,
@@ -40,8 +38,6 @@ from delibero.vectorize import (
     chunk_point_id,
     vectorize,
 )
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
@@ -54,7 +50,6 @@ _QUOTE = "we should ship the pilot next week"
 _EMBED_MODEL = "openrouter/openai/text-embedding-3-small"
 _LLM_MODEL = "openrouter/anthropic/claude-3.5-sonnet"
 _PROMPT = "memory-v1"
-_API_KEY = "sk-or-secret-key"
 
 
 def _valid_response(
@@ -338,71 +333,6 @@ def test_validation_is_pure_and_does_not_call_qdrant() -> None:
     assert validated.user_memory.hot_user_id is None
 
 
-def test_litellm_embedder_calls_litellm_embedding(monkeypatch: pytest.MonkeyPatch) -> None:
-    recorded: list[dict[str, object]] = []
-
-    def fake_embedding(**kwargs: object) -> dict[str, object]:
-        recorded.append(dict(kwargs))
-        return {
-            "data": [
-                {"index": 0, "embedding": [0.1, 0.2]},
-                {"index": 1, "embedding": [0.3, 0.4]},
-            ]
-        }
-
-    monkeypatch.setattr("litellm.embedding", fake_embedding)
-    embedder = LiteLLMTextEmbedder(model_id=_EMBED_MODEL, api_key=_API_KEY)
-    results = embedder.embed(["one", "two"])
-
-    assert len(recorded) == 1
-    assert recorded[0]["model"] == _EMBED_MODEL
-    assert recorded[0]["input"] == ["one", "two"]
-    assert recorded[0]["api_key"] == _API_KEY
-    assert [item.vector for item in results] == [(0.1, 0.2), (0.3, 0.4)]
-
-
-def test_pydantic_ai_caller_uses_agent_and_filters_tools() -> None:
-    seen_tools: list[str] = []
-
-    def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
-        seen_tools.extend(tool.name for tool in info.function_tools)
-        return ModelResponse(
-            parts=[
-                TextPart(
-                    content=(
-                        '{"session_id":"session-1","turn_id":"18",'
-                        '"start_at":"2026-10-31T09:00:00Z","end_at":"2026-10-31T09:00:01Z",'
-                        '"session_memory":{"text":"Session note.",'
-                        '"turns":[{"session_id":"session-1","turn_id":"18"}]},'
-                        '"user_memories":[]}'
-                    )
-                )
-            ]
-        )
-
-    caller = PydanticAIMemoryCaller(
-        model_id=_LLM_MODEL,
-        api_key=_API_KEY,
-        model=FunctionModel(fake_model),
-    )
-    chunk_store = LeakyChunkBrowser()
-    memory_store = InMemoryMemoryStore()
-    browser = ScopedBrowser(
-        tenant_id=_TENANT,
-        project_id=_PROJECT,
-        chunks=chunk_store,
-        memories=memory_store,
-    )
-    request = MemoryRequest(
-        chunk=_chunk_context(),
-        previous_session_memory=None,
-    )
-    response = caller.generate(request, browser)
-    assert isinstance(response, dict)
-    assert response["session_id"] == _SESSION
-    assert set(seen_tools) == {"browse_chunks", "browse_memories"}
-
-
 def test_unlinked_speaker_writes_session_and_user_memory(migrated_database: str) -> None:
     engine = create_database_engine(migrated_database)
     chunks = MemoryChunkStore()
@@ -443,8 +373,6 @@ def test_unlinked_speaker_writes_session_and_user_memory(migrated_database: str)
             assert user_pt.payload["speaker_id"] == "7"
             assert session_pt.dense_text and session_pt.sparse_bm25.indices
             assert user_pt.dense_text and user_pt.sparse_bm25.indices
-            assert _API_KEY not in str(session_pt.payload)
-            assert _API_KEY not in str(user_pt.payload)
             assert "citations" not in user_pt.payload
 
             step = _steps(connection, 10)["memory"]

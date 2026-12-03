@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
@@ -26,15 +26,16 @@ class ConfigurationError(ValueError):
 class Settings:
     """The database and the model ids this process is configured with.
 
-    Object storage credentials are not settings of the text path. The audio
-    reader is supplied to the audio stage by the caller.
+    Provider credentials (such as ``OPENROUTER_API_KEY``) are resolved directly
+    by LiteLLM from the process environment for the configured model. Object
+    storage credentials are not settings of the text path. The audio reader is
+    supplied to the audio stage by the caller.
     """
 
     database_url: str
     embedding_model_id: str
     prompt_version: str
     llm_model_id: str
-    openrouter_api_key: str = field(repr=False)
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Settings:
@@ -52,7 +53,6 @@ class Settings:
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
             llm_model_id=_required(source, "DELIBERO_LLM_MODEL"),
-            openrouter_api_key=_required(source, "OPENROUTER_API_KEY"),
         )
 
 

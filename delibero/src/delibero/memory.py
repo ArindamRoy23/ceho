@@ -1,11 +1,9 @@
 """Write and validate session and user memory points for one vectorized chunk.
 
-Memory runs as one agent call per chunk after the chunk's text point exists.
-The call goes through Pydantic AI with ``pydantic_ai_litellm.LiteLLMModel``,
-and text embeddings go through ``litellm.embedding``. Sparse ``bm25`` vectors
-are computed locally from token counts. Validation runs before any Qdrant
-write. A single validation error writes nothing and leaves the chunk intact.
-This step never sets ``ready=True`` and never updates ``latest_bus_msg_id``.
+Validation runs before any Qdrant write. A single validation error writes
+nothing and leaves the chunk intact. Sparse ``bm25`` vectors are computed
+locally from token counts. This step never sets ``ready=True`` and never
+updates ``latest_bus_msg_id``.
 """
 
 from __future__ import annotations
@@ -17,25 +15,17 @@ import uuid
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
-import litellm
-from pydantic_ai import Agent, RunContext
-from pydantic_ai.models import Model
-from pydantic_ai_litellm import LiteLLMModel
-from sqlalchemy import text
+from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.base import Executable
 
 from ceho.logging import get_logger
 from delibero.ingest import claim_step
-from delibero.vectorize import (
-    ChunkPoint,
-    Embedded,
-    EmbedError,
-    StoreError,
-    TextEmbedder,
-    chunk_point_id,
-)
+from delibero.models import IngestRun, IngestStep, Project
+from delibero.vectorize import ChunkPoint, EmbedError, StoreError, TextEmbedder, chunk_point_id
 
 logger = get_logger(__name__)
 
@@ -47,12 +37,6 @@ _ALLOWED_ROOT_KEYS = frozenset(
 _ALLOWED_SESSION_KEYS = frozenset({"text", "turns", "kind"})
 _ALLOWED_USER_KEYS = frozenset({"speaker_id", "text", "turns", "hot_user_id", "kind"})
 _ALLOWED_TURN_KEYS = frozenset({"session_id", "turn_id"})
-_SYSTEM_PROMPT = (
-    "You summarize a single published conversation turn into JSON with keys "
-    "session_id, turn_id, start_at, end_at, session_memory, and user_memories. "
-    "Only cite this turn's session_id and turn_id, and only emit a user memory "
-    "for this turn's speaker_id. Return JSON only."
-)
 
 
 class MemoryValidationError(ValueError):
@@ -131,6 +115,18 @@ class MemoryOutcome:
 
     status: str
     error: str | None = None
+
+
+@dataclass(frozen=True)
+class _RunState:
+    run_id: int
+    event_id: str
+    tenant_id: str
+    project_id: str
+    run_status: str
+    vectorize_status: str | None
+    memory_status: str | None
+    memory_attempts: int | None
 
 
 class ChunkReader(Protocol):
@@ -228,121 +224,9 @@ class MemoryCaller(Protocol):
         """Return the parsed JSON object or raw JSON text from the model."""
 
 
-class LiteLLMTextEmbedder:
-    """Text embeddings through ``litellm.embedding`` using ``DELIBERO_EMBEDDING_MODEL_ID``."""
-
-    def __init__(self, *, model_id: str, api_key: str) -> None:
-        self._model_id = model_id
-        self._api_key = api_key
-
-    def embed(self, texts: Sequence[str]) -> list[Embedded]:
-        """Embed every text in one LiteLLM SDK call."""
-        if not texts:
-            return []
-        try:
-            response = litellm.embedding(
-                model=self._model_id,
-                input=list(texts),
-                api_key=self._api_key,
-            )
-        except Exception as error:
-            raise EmbedError("embedding failed") from error
-        data = (
-            response.get("data")
-            if isinstance(response, Mapping)
-            else getattr(response, "data", None)
-        )
-        if not isinstance(data, Sequence) or len(data) != len(texts):
-            raise EmbedError("embedding response shape is invalid")
-        ordered = sorted(
-            data,
-            key=lambda item: int(item["index"]) if isinstance(item, Mapping) else int(item.index),
-        )
-        results: list[Embedded] = []
-        for item in ordered:
-            raw_vector = (
-                item.get("embedding")
-                if isinstance(item, Mapping)
-                else getattr(item, "embedding", None)
-            )
-            if not isinstance(raw_vector, Sequence) or not raw_vector:
-                raise EmbedError("embedding vector is empty")
-            results.append(Embedded(vector=tuple(float(value) for value in raw_vector), error=None))
-        return results
-
-
-class PydanticAIMemoryCaller:
-    """Run one Pydantic AI agent call through ``pydantic_ai_litellm.LiteLLMModel``."""
-
-    def __init__(
-        self,
-        *,
-        model_id: str,
-        api_key: str,
-        model: Model | None = None,
-    ) -> None:
-        selected: Model = model if model is not None else LiteLLMModel(model_id, api_key=api_key)
-        self._agent: Agent[ScopedBrowser, str] = Agent(
-            selected,
-            deps_type=ScopedBrowser,
-            output_type=str,
-            system_prompt=_SYSTEM_PROMPT,
-        )
-
-        @self._agent.tool
-        def browse_chunks(
-            ctx: RunContext[ScopedBrowser], limit: int = 10
-        ) -> list[dict[str, object]]:
-            """Browse ready chunks for this tenant and project."""
-            points = ctx.deps.browse_chunks(limit=limit)
-            return [
-                {
-                    "session_id": point.payload.get("session_id"),
-                    "turns": point.payload.get("turns"),
-                    "speaker_id": point.payload.get("speaker_id"),
-                    "quote": point.payload.get("quote"),
-                }
-                for point in points
-            ]
-
-        @self._agent.tool
-        def browse_memories(
-            ctx: RunContext[ScopedBrowser], limit: int = 10
-        ) -> list[dict[str, object]]:
-            """Browse ready memories for this tenant and project."""
-            points = ctx.deps.browse_memories(limit=limit)
-            return [
-                {
-                    "kind": point.payload.get("kind"),
-                    "session_id": point.payload.get("session_id"),
-                    "speaker_id": point.payload.get("speaker_id"),
-                    "text": point.payload.get("text"),
-                }
-                for point in points
-            ]
-
-    def generate(self, request: MemoryRequest, browser: ScopedBrowser) -> object:
-        """Invoke the agent once and decode its JSON output."""
-        prompt = _build_prompt(request)
-        try:
-            result = self._agent.run_sync(prompt, deps=browser)
-        except TimeoutError:
-            raise
-        except Exception as error:
-            raise MemoryCallError("memory model call failed") from error
-        raw = result.output
-        if not isinstance(raw, str) or not raw.strip():
-            raise MemoryCallError("empty memory response")
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError as error:
-            raise MemoryCallError("memory response is not valid JSON") from error
-
-
 def memory_point_id(*, event_id: str, kind: str, speaker_id: str | None) -> str:
     """Return the deterministic UUIDv5 for one memory point."""
-    key = f"{event_id}:{kind}:{speaker_id or ''}"
-    return str(uuid.uuid5(_NAMESPACE, key))
+    return str(uuid.uuid5(_NAMESPACE, f"{event_id}:{kind}:{speaker_id or ''}"))
 
 
 def bm25_sparse_vector(content: str) -> SparseVector:
@@ -364,33 +248,12 @@ def bm25_sparse_vector(content: str) -> SparseVector:
 
 def validate_memory_response(chunk: ChunkContext, raw: object) -> ValidatedMemory:
     """Purely validate a model response against the chunk. Calls no external store."""
-    if isinstance(raw, str):
-        if not raw.strip():
-            raise MemoryValidationError("memory response is empty")
-        try:
-            raw = json.loads(raw)
-        except json.JSONDecodeError as error:
-            raise MemoryValidationError("memory response is not valid JSON") from error
-    if not isinstance(raw, Mapping):
-        raise MemoryValidationError("memory response must be an object")
-    unknown_root = set(raw.keys()) - _ALLOWED_ROOT_KEYS
-    if unknown_root:
+    payload = _decode_response_object(raw)
+    if set(payload.keys()) - _ALLOWED_ROOT_KEYS:
         raise MemoryValidationError("memory response contains disallowed fields")
-    if _id_str(raw.get("session_id")) != chunk.session_id:
-        raise MemoryValidationError("session_id does not match chunk")
-    if _id_str(raw.get("turn_id")) != chunk.turn_id:
-        raise MemoryValidationError("turn_id does not match chunk")
-    if _time_str(raw.get("start_at")) != chunk.start_at:
-        raise MemoryValidationError("start_at does not match chunk")
-    if _time_str(raw.get("end_at")) != chunk.end_at:
-        raise MemoryValidationError("end_at does not match chunk")
-
-    session_raw = raw.get("session_memory")
-    session_text = _validate_session_memory(chunk, session_raw)
-
-    users_raw = raw.get("user_memories")
-    user_memory = _validate_user_memories(chunk, users_raw)
-
+    _validate_chunk_headers(chunk, payload)
+    session_text = _validate_session_memory(chunk, payload.get("session_memory"))
+    user_memory = _validate_user_memories(chunk, payload.get("user_memories"))
     return ValidatedMemory(session_text=session_text, user_memory=user_memory)
 
 
@@ -405,67 +268,17 @@ def write_memory(
     model_id: str,
     prompt_version: str,
 ) -> MemoryOutcome:
-    """Run the memory step for one vectorized chunk.
-
-    Enforces per-session producer ordering before claiming the step, validates
-    before any Qdrant write, upserts with ``ready=False``, and never updates
-    ``latest_bus_msg_id``.
-    """
-    run_id = message.get("bus_msg_id")
-    if isinstance(run_id, bool) or not isinstance(run_id, int):
+    """Run the memory step for one vectorized chunk."""
+    run = _load_eligible_run(connection, message)
+    if run is None:
         return MemoryOutcome(status="skipped")
 
-    run_row = _load_run_state(connection, run_id)
-    if run_row is None:
-        return MemoryOutcome(status="skipped")
-    if run_row["run_status"] != "accepted":
-        return MemoryOutcome(status="skipped")
-    if run_row["vectorize_status"] != "done":
-        return MemoryOutcome(status="skipped")
-    if run_row["memory_status"] != "pending" or int(run_row["memory_attempts"]) != 0:
-        return MemoryOutcome(status="skipped")
+    chunk_or_outcome = _resolve_chunk(connection, run, message, chunks, model_id, prompt_version)
+    if isinstance(chunk_or_outcome, MemoryOutcome):
+        return chunk_or_outcome
+    chunk = chunk_or_outcome
 
-    event_id = str(run_row["event_id"])
-    tenant_id = str(run_row["tenant_id"])
-    project_id = str(run_row["project_id"])
-    expected_chunk_id = chunk_point_id(event_id)
-    chunk_point = chunks.get_chunk(expected_chunk_id)
-    if chunk_point is None:
-        claimed = claim_step(connection, run_id=run_id, step="memory")
-        if claimed is None:
-            return MemoryOutcome(status="skipped")
-        logger.error(
-            "memory failed", event_id=event_id, bus_msg_id=run_id, error="chunk is missing"
-        )
-        _fail_step(connection, run_id, "chunk is missing", None)
-        return MemoryOutcome(status="failed", error="chunk is missing")
-
-    chunk = _build_chunk_context(
-        chunk_point=chunk_point,
-        message=message,
-        run_id=run_id,
-        event_id=event_id,
-        tenant_id=tenant_id,
-        project_id=project_id,
-    )
-    if isinstance(chunk, str):
-        claimed = claim_step(connection, run_id=run_id, step="memory")
-        if claimed is None:
-            return MemoryOutcome(status="skipped")
-        logger.error("memory failed", event_id=event_id, bus_msg_id=run_id, error=chunk)
-        _fail_step(connection, run_id, chunk, _metadata(model_id, prompt_version, False))
-        return MemoryOutcome(status="failed", error=chunk)
-
-    ready_prior = _filtered_ready_session_memories(
-        memories.ready_session_memories(
-            tenant_id=chunk.tenant_id,
-            project_id=chunk.project_id,
-            session_id=chunk.session_id,
-        ),
-        tenant_id=chunk.tenant_id,
-        project_id=chunk.project_id,
-        session_id=chunk.session_id,
-    )
+    ready_prior = _filtered_ready_session_memories(chunk, memories)
     if not _earlier_turns_ready(chunk.turn_index, ready_prior):
         logger.debug(
             "memory waiting for earlier turn",
@@ -477,112 +290,159 @@ def write_memory(
         )
         return MemoryOutcome(status="waiting")
 
-    claimed = claim_step(connection, run_id=run_id, step="memory")
-    if claimed is None:
+    if claim_step(connection, run_id=run.run_id, step="memory") is None:
         return MemoryOutcome(status="skipped")
 
-    previous_text = _latest_previous_text(ready_prior)
     browser = ScopedBrowser(
         tenant_id=chunk.tenant_id,
         project_id=chunk.project_id,
         chunks=chunks,
         memories=memories,
     )
-    request = MemoryRequest(chunk=chunk, previous_session_memory=previous_text)
-    logger.info(
-        "memory started",
-        event_id=chunk.event_id,
-        session_id=chunk.session_id,
-        turn_id=chunk.turn_id,
-        speaker_id=chunk.speaker_id,
+    request = MemoryRequest(chunk=chunk, previous_session_memory=_latest_previous_text(ready_prior))
+    raw_or_outcome = _call_model(connection, chunk, request, caller, browser)
+    if isinstance(raw_or_outcome, MemoryOutcome):
+        return raw_or_outcome
+
+    validated_or_outcome = _validate_or_fail(
+        connection, chunk, raw_or_outcome, model_id, prompt_version
     )
-
-    try:
-        raw_response = caller.generate(request, browser)
-    except TimeoutError:
-        logger.warning(
-            "memory model timed out",
-            event_id=chunk.event_id,
-            session_id=chunk.session_id,
-            turn_id=chunk.turn_id,
-            speaker_id=chunk.speaker_id,
-            error="memory model timed out",
-        )
-        _fail_step(connection, run_id, "memory model timed out", None)
-        return MemoryOutcome(status="failed", error="memory model timed out")
-    except Exception:
-        logger.exception(
-            "memory failed",
-            event_id=chunk.event_id,
-            session_id=chunk.session_id,
-            turn_id=chunk.turn_id,
-            speaker_id=chunk.speaker_id,
-        )
-        _fail_step(connection, run_id, "memory model failed", None)
-        return MemoryOutcome(status="failed", error="memory model failed")
-
-    try:
-        validated = validate_memory_response(chunk, raw_response)
-    except MemoryValidationError as error:
-        reason = str(error)
-        logger.error(
-            "memory validation failed",
-            event_id=chunk.event_id,
-            session_id=chunk.session_id,
-            turn_id=chunk.turn_id,
-            speaker_id=chunk.speaker_id,
-            error=reason,
-        )
-        _fail_step(connection, run_id, reason, _metadata(model_id, prompt_version, False))
-        return MemoryOutcome(status="failed", error=reason)
-
-    texts_to_embed = [validated.session_text]
-    if validated.user_memory is not None:
-        texts_to_embed.append(validated.user_memory.text)
-    try:
-        embedded = list(embedder.embed(texts_to_embed))
-    except EmbedError:
-        logger.exception(
-            "memory embedding failed",
-            event_id=chunk.event_id,
-            session_id=chunk.session_id,
-            turn_id=chunk.turn_id,
-            speaker_id=chunk.speaker_id,
-        )
-        _fail_step(connection, run_id, "embedding failed", None)
-        return MemoryOutcome(status="failed", error="embedding failed")
-
-    if len(embedded) != len(texts_to_embed) or any(
-        item.error is not None or item.vector is None for item in embedded
-    ):
-        logger.error(
-            "memory embedding failed",
-            event_id=chunk.event_id,
-            session_id=chunk.session_id,
-            turn_id=chunk.turn_id,
-            speaker_id=chunk.speaker_id,
-            error="embedding failed",
-        )
-        _fail_step(connection, run_id, "embedding failed", None)
-        return MemoryOutcome(status="failed", error="embedding failed")
+    if isinstance(validated_or_outcome, MemoryOutcome):
+        return validated_or_outcome
 
     step_meta = _metadata(model_id, prompt_version, True)
-    session_vector = embedded[0].vector
-    assert session_vector is not None
-    points: list[MemoryPoint] = [
+    points_or_outcome = _embed_and_build_points(
+        connection, chunk, validated_or_outcome, embedder, step_meta
+    )
+    if isinstance(points_or_outcome, MemoryOutcome):
+        return points_or_outcome
+
+    return _persist_and_finish(connection, chunk, points_or_outcome, memories, step_meta)
+
+
+def _load_eligible_run(connection: Connection, message: Mapping[str, object]) -> _RunState | None:
+    run_id = message.get("bus_msg_id")
+    if isinstance(run_id, bool) or not isinstance(run_id, int):
+        return None
+    run = _load_run_state(connection, run_id)
+    if run is None:
+        return None
+    if (
+        run.run_status != "accepted"
+        or run.vectorize_status != "done"
+        or run.memory_status != "pending"
+        or run.memory_attempts != 0
+    ):
+        return None
+    return run
+
+
+def _resolve_chunk(
+    connection: Connection,
+    run: _RunState,
+    message: Mapping[str, object],
+    chunks: ChunkReader,
+    model_id: str,
+    prompt_version: str,
+) -> ChunkContext | MemoryOutcome:
+    chunk_point = chunks.get_chunk(chunk_point_id(run.event_id))
+    if chunk_point is None:
+        if claim_step(connection, run_id=run.run_id, step="memory") is None:
+            return MemoryOutcome(status="skipped")
+        logger.error(
+            "memory failed", event_id=run.event_id, bus_msg_id=run.run_id, error="chunk is missing"
+        )
+        _fail_step(connection, run.run_id, "chunk is missing", None)
+        return MemoryOutcome(status="failed", error="chunk is missing")
+
+    chunk = _build_chunk_context(chunk_point=chunk_point, message=message, run=run)
+    if isinstance(chunk, str):
+        if claim_step(connection, run_id=run.run_id, step="memory") is None:
+            return MemoryOutcome(status="skipped")
+        logger.error("memory failed", event_id=run.event_id, bus_msg_id=run.run_id, error=chunk)
+        _fail_step(connection, run.run_id, chunk, _metadata(model_id, prompt_version, False))
+        return MemoryOutcome(status="failed", error=chunk)
+    return chunk
+
+
+def _call_model(
+    connection: Connection,
+    chunk: ChunkContext,
+    request: MemoryRequest,
+    caller: MemoryCaller,
+    browser: ScopedBrowser,
+) -> object | MemoryOutcome:
+    fields = _chunk_log_fields(chunk)
+    logger.info("memory started", **fields)
+    try:
+        return caller.generate(request, browser)
+    except TimeoutError:
+        logger.warning("memory model timed out", error="memory model timed out", **fields)
+        _fail_step(connection, chunk.bus_msg_id, "memory model timed out", None)
+        return MemoryOutcome(status="failed", error="memory model timed out")
+    except Exception:
+        logger.exception("memory failed", **fields)
+        _fail_step(connection, chunk.bus_msg_id, "memory model failed", None)
+        return MemoryOutcome(status="failed", error="memory model failed")
+
+
+def _validate_or_fail(
+    connection: Connection,
+    chunk: ChunkContext,
+    raw_response: object,
+    model_id: str,
+    prompt_version: str,
+) -> ValidatedMemory | MemoryOutcome:
+    try:
+        return validate_memory_response(chunk, raw_response)
+    except MemoryValidationError as error:
+        reason = str(error)
+        logger.error("memory validation failed", error=reason, **_chunk_log_fields(chunk))
+        _fail_step(connection, chunk.bus_msg_id, reason, _metadata(model_id, prompt_version, False))
+        return MemoryOutcome(status="failed", error=reason)
+
+
+def _embed_and_build_points(
+    connection: Connection,
+    chunk: ChunkContext,
+    validated: ValidatedMemory,
+    embedder: TextEmbedder,
+    step_meta: Mapping[str, object],
+) -> list[MemoryPoint] | MemoryOutcome:
+    texts = [validated.session_text]
+    if validated.user_memory is not None:
+        texts.append(validated.user_memory.text)
+    fields = _chunk_log_fields(chunk)
+    try:
+        embedded = list(embedder.embed(texts))
+    except EmbedError:
+        logger.exception("memory embedding failed", **fields)
+        _fail_step(connection, chunk.bus_msg_id, "embedding failed", None)
+        return MemoryOutcome(status="failed", error="embedding failed")
+
+    if len(embedded) != len(texts) or any(
+        item.error is not None or item.vector is None for item in embedded
+    ):
+        logger.error("memory embedding failed", error="embedding failed", **fields)
+        _fail_step(connection, chunk.bus_msg_id, "embedding failed", None)
+        return MemoryOutcome(status="failed", error="embedding failed")
+
+    session_vec = embedded[0].vector
+    assert session_vec is not None
+    points = [
         _build_memory_point(
             chunk=chunk,
             kind="session",
             speaker_id=None,
             hot_user_id=None,
             content=validated.session_text,
-            dense_text=session_vector,
+            dense_text=session_vec,
             metadata=step_meta,
         )
     ]
     if validated.user_memory is not None:
-        user_vector = embedded[1].vector
-        assert user_vector is not None
+        user_vec = embedded[1].vector
+        assert user_vec is not None
         points.append(
             _build_memory_point(
                 chunk=chunk,
@@ -590,42 +450,61 @@ def write_memory(
                 speaker_id=validated.user_memory.speaker_id,
                 hot_user_id=validated.user_memory.hot_user_id,
                 content=validated.user_memory.text,
-                dense_text=user_vector,
+                dense_text=user_vec,
                 metadata=step_meta,
             )
         )
+    return points
 
+
+def _persist_and_finish(
+    connection: Connection,
+    chunk: ChunkContext,
+    points: Sequence[MemoryPoint],
+    memories: MemoryStore,
+    step_meta: Mapping[str, object],
+) -> MemoryOutcome:
+    fields = _chunk_log_fields(chunk)
     for point in points:
         try:
             memories.upsert(point)
         except StoreError:
-            logger.exception(
-                "memory store failed",
-                event_id=chunk.event_id,
-                session_id=chunk.session_id,
-                turn_id=chunk.turn_id,
-                speaker_id=chunk.speaker_id,
-            )
-            _fail_step(connection, run_id, "point was not acknowledged", None)
+            logger.exception("memory store failed", **fields)
+            _fail_step(connection, chunk.bus_msg_id, "point was not acknowledged", None)
             return MemoryOutcome(status="failed", error="point was not acknowledged")
-
-    _mark_done(connection, run_id, step_meta)
-    logger.info(
-        "memory step done",
-        event_id=chunk.event_id,
-        session_id=chunk.session_id,
-        turn_id=chunk.turn_id,
-        speaker_id=chunk.speaker_id,
-        point_count=len(points),
-    )
+    _mark_done(connection, chunk.bus_msg_id, step_meta)
+    logger.info("memory step done", point_count=len(points), **fields)
     return MemoryOutcome(status="done")
+
+
+def _decode_response_object(raw: object) -> Mapping[str, object]:
+    if isinstance(raw, str):
+        if not raw.strip():
+            raise MemoryValidationError("memory response is empty")
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError as error:
+            raise MemoryValidationError("memory response is not valid JSON") from error
+    if not isinstance(raw, Mapping):
+        raise MemoryValidationError("memory response must be an object")
+    return raw
+
+
+def _validate_chunk_headers(chunk: ChunkContext, raw: Mapping[str, object]) -> None:
+    if _id_str(raw.get("session_id")) != chunk.session_id:
+        raise MemoryValidationError("session_id does not match chunk")
+    if _id_str(raw.get("turn_id")) != chunk.turn_id:
+        raise MemoryValidationError("turn_id does not match chunk")
+    if _time_str(raw.get("start_at")) != chunk.start_at:
+        raise MemoryValidationError("start_at does not match chunk")
+    if _time_str(raw.get("end_at")) != chunk.end_at:
+        raise MemoryValidationError("end_at does not match chunk")
 
 
 def _validate_session_memory(chunk: ChunkContext, raw: object) -> str:
     if not isinstance(raw, Mapping):
         raise MemoryValidationError("session_memory is required")
-    unknown = set(raw.keys()) - _ALLOWED_SESSION_KEYS
-    if unknown:
+    if set(raw.keys()) - _ALLOWED_SESSION_KEYS:
         raise MemoryValidationError("session_memory contains disallowed fields")
     if "kind" in raw and raw.get("kind") != "session":
         raise MemoryValidationError("session_memory kind must be session")
@@ -636,10 +515,7 @@ def _validate_session_memory(chunk: ChunkContext, raw: object) -> str:
     return content.strip()
 
 
-def _validate_user_memories(
-    chunk: ChunkContext,
-    raw: object,
-) -> ValidatedUserMemory | None:
+def _validate_user_memories(chunk: ChunkContext, raw: object) -> ValidatedUserMemory | None:
     if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
         raise MemoryValidationError("user_memories must be an array")
     if len(raw) == 0:
@@ -649,13 +525,11 @@ def _validate_user_memories(
     entry = raw[0]
     if not isinstance(entry, Mapping):
         raise MemoryValidationError("user memory entry must be an object")
-    unknown = set(entry.keys()) - _ALLOWED_USER_KEYS
-    if unknown:
+    if set(entry.keys()) - _ALLOWED_USER_KEYS:
         raise MemoryValidationError("user memory contains disallowed fields")
     if "kind" in entry and entry.get("kind") != "user":
         raise MemoryValidationError("user memory kind must be user")
-    speaker_id = _id_str(entry.get("speaker_id"))
-    if speaker_id is None or speaker_id != chunk.speaker_id:
+    if _id_str(entry.get("speaker_id")) != chunk.speaker_id:
         raise MemoryValidationError("user memory speaker_id does not match turn speaker")
     content = entry.get("text")
     if not isinstance(content, str) or not content.strip():
@@ -695,9 +569,10 @@ def _validate_turns(chunk: ChunkContext, raw_turns: object, label: str) -> None:
         raise MemoryValidationError(f"{label} turn must be an object")
     if set(entry.keys()) - _ALLOWED_TURN_KEYS:
         raise MemoryValidationError(f"{label} turn contains disallowed fields")
-    session_id = _id_str(entry.get("session_id"))
-    turn_id = _id_str(entry.get("turn_id"))
-    if session_id != chunk.session_id or turn_id != chunk.turn_id:
+    if (
+        _id_str(entry.get("session_id")) != chunk.session_id
+        or _id_str(entry.get("turn_id")) != chunk.turn_id
+    ):
         raise MemoryValidationError(f"{label} turn does not match chunk")
 
 
@@ -705,17 +580,14 @@ def _build_chunk_context(
     *,
     chunk_point: ChunkPoint,
     message: Mapping[str, object],
-    run_id: int,
-    event_id: str,
-    tenant_id: str,
-    project_id: str,
+    run: _RunState,
 ) -> ChunkContext | str:
     payload = chunk_point.payload
     if payload.get("ready") is not False:
         return "chunk point is not in ready=false state"
-    if payload.get("tenant_id") != tenant_id or payload.get("project_id") != project_id:
+    if payload.get("tenant_id") != run.tenant_id or payload.get("project_id") != run.project_id:
         return "chunk identity does not match the run"
-    if payload.get("event_id") != event_id:
+    if payload.get("event_id") != run.event_id:
         return "chunk event_id does not match the run"
     session_id = _id_str(payload.get("session_id"))
     speaker_id = _id_str(payload.get("speaker_id"))
@@ -748,10 +620,10 @@ def _build_chunk_context(
 
     return ChunkContext(
         point_id=chunk_point.point_id,
-        event_id=event_id,
-        bus_msg_id=run_id,
-        tenant_id=tenant_id,
-        project_id=project_id,
+        event_id=run.event_id,
+        bus_msg_id=run.run_id,
+        tenant_id=run.tenant_id,
+        project_id=run.project_id,
         session_id=session_id,
         turn_id=turn_id,
         turn_index=raw_index,
@@ -764,31 +636,33 @@ def _build_chunk_context(
 
 
 def _filtered_ready_session_memories(
-    candidates: Sequence[MemoryPoint],
-    *,
-    tenant_id: str,
-    project_id: str,
-    session_id: str,
+    chunk: ChunkContext,
+    memories: MemoryStore,
 ) -> list[MemoryPoint]:
+    candidates = memories.ready_session_memories(
+        tenant_id=chunk.tenant_id,
+        project_id=chunk.project_id,
+        session_id=chunk.session_id,
+    )
     return [
         point
         for point in candidates
         if point.payload.get("kind") == "session"
         and point.payload.get("ready") is True
-        and point.payload.get("tenant_id") == tenant_id
-        and point.payload.get("project_id") == project_id
-        and point.payload.get("session_id") == session_id
+        and point.payload.get("tenant_id") == chunk.tenant_id
+        and point.payload.get("project_id") == chunk.project_id
+        and point.payload.get("session_id") == chunk.session_id
     ]
 
 
 def _earlier_turns_ready(turn_index: int, ready_session_memories: Sequence[MemoryPoint]) -> bool:
     if turn_index == 0:
         return True
-    ready_indices: set[int] = set()
-    for point in ready_session_memories:
-        idx = point.payload.get("turn_index")
-        if isinstance(idx, int) and not isinstance(idx, bool):
-            ready_indices.add(idx)
+    ready_indices = {
+        idx
+        for point in ready_session_memories
+        if isinstance((idx := point.payload.get("turn_index")), int) and not isinstance(idx, bool)
+    }
     return all(expected in ready_indices for expected in range(turn_index))
 
 
@@ -831,16 +705,112 @@ def _build_memory_point(
         "event_id": chunk.event_id,
         "bus_msg_id": chunk.bus_msg_id,
         "ready": False,
+        **metadata,
     }
     if kind == "user" and hot_user_id is not None:
         payload["hot_user_id"] = hot_user_id
-    payload.update(metadata)
     return MemoryPoint(
         point_id=memory_point_id(event_id=chunk.event_id, kind=kind, speaker_id=speaker_id),
         dense_text=dense_text,
         sparse_bm25=bm25_sparse_vector(content),
         payload=payload,
     )
+
+
+def _load_run_state(connection: Connection, run_id: int) -> _RunState | None:
+    vectorize_step = aliased(IngestStep)
+    memory_step = aliased(IngestStep)
+    statement = (
+        select(
+            IngestRun.event_id,
+            IngestRun.project_id,
+            IngestRun.status.label("run_status"),
+            Project.tenant_id,
+            vectorize_step.status.label("vectorize_status"),
+            memory_step.status.label("memory_status"),
+            memory_step.attempt_count.label("memory_attempts"),
+        )
+        .join(Project, Project.project_id == IngestRun.project_id)
+        .outerjoin(
+            vectorize_step,
+            (vectorize_step.run_id == IngestRun.bus_msg_id) & (vectorize_step.step == "vectorize"),
+        )
+        .outerjoin(
+            memory_step,
+            (memory_step.run_id == IngestRun.bus_msg_id) & (memory_step.step == "memory"),
+        )
+        .where(IngestRun.bus_msg_id == run_id)
+    )
+    scope = None if connection.in_transaction() else connection.begin()
+    try:
+        row = connection.execute(statement).mappings().one_or_none()
+    except Exception:
+        if scope is not None:
+            scope.rollback()
+        logger.exception("memory failed", bus_msg_id=run_id)
+        raise
+    else:
+        if scope is not None:
+            scope.commit()
+    if row is None:
+        return None
+    attempts = row["memory_attempts"]
+    return _RunState(
+        run_id=run_id,
+        event_id=str(row["event_id"]),
+        tenant_id=str(row["tenant_id"]),
+        project_id=str(row["project_id"]),
+        run_status=str(row["run_status"]),
+        vectorize_status=None if row["vectorize_status"] is None else str(row["vectorize_status"]),
+        memory_status=None if row["memory_status"] is None else str(row["memory_status"]),
+        memory_attempts=None if attempts is None else int(attempts),
+    )
+
+
+def _mark_done(connection: Connection, run_id: int, metadata: Mapping[str, object]) -> None:
+    statement = (
+        update(IngestStep)
+        .where(
+            IngestStep.run_id == run_id,
+            IngestStep.step == "memory",
+            IngestStep.status == "pending",
+        )
+        .values(status="done", details=dict(metadata))
+    )
+    _execute_write(connection, statement, run_id=run_id)
+
+
+def _fail_step(
+    connection: Connection,
+    run_id: int,
+    error: str,
+    metadata: Mapping[str, object] | None,
+) -> None:
+    values: dict[str, object] = {"status": "failed", "last_error": error}
+    if metadata is not None:
+        values["details"] = dict(metadata)
+    statement = (
+        update(IngestStep)
+        .where(
+            IngestStep.run_id == run_id,
+            IngestStep.step == "memory",
+            IngestStep.status == "pending",
+        )
+        .values(**values)
+    )
+    _execute_write(connection, statement, run_id=run_id)
+
+
+def _execute_write(connection: Connection, statement: Executable, *, run_id: int) -> None:
+    scope = connection.begin_nested() if connection.in_transaction() else connection.begin()
+    try:
+        connection.execute(statement)
+    except Exception:
+        scope.rollback()
+        logger.exception("memory failed", bus_msg_id=run_id)
+        raise
+    else:
+        scope.commit()
 
 
 def _metadata(model_id: str, prompt_version: str, validation_passed: bool) -> dict[str, object]:
@@ -851,97 +821,13 @@ def _metadata(model_id: str, prompt_version: str, validation_passed: bool) -> di
     }
 
 
-def _build_prompt(request: MemoryRequest) -> str:
-    chunk = request.chunk
-    body: dict[str, object] = {
+def _chunk_log_fields(chunk: ChunkContext) -> dict[str, str]:
+    return {
+        "event_id": chunk.event_id,
         "session_id": chunk.session_id,
         "turn_id": chunk.turn_id,
         "speaker_id": chunk.speaker_id,
-        "start_at": chunk.start_at,
-        "end_at": chunk.end_at,
-        "quote": chunk.quote,
-        "previous_session_memory": request.previous_session_memory,
     }
-    return json.dumps(body, sort_keys=True)
-
-
-def _load_run_state(connection: Connection, run_id: int) -> Mapping[str, Any] | None:
-    scope = None if connection.in_transaction() else connection.begin()
-    try:
-        row = (
-            connection.execute(
-                text(
-                    "SELECT r.event_id, r.project_id, r.status AS run_status, p.tenant_id, "
-                    "v.status AS vectorize_status, m.status AS memory_status, "
-                    "m.attempt_count AS memory_attempts "
-                    "FROM delibero.ingest_run AS r "
-                    "JOIN delibero.project AS p ON p.project_id = r.project_id "
-                    "LEFT JOIN delibero.ingest_step AS v "
-                    "  ON v.run_id = r.bus_msg_id AND v.step = 'vectorize' "
-                    "LEFT JOIN delibero.ingest_step AS m "
-                    "  ON m.run_id = r.bus_msg_id AND m.step = 'memory' "
-                    "WHERE r.bus_msg_id = :run_id"
-                ),
-                {"run_id": run_id},
-            )
-            .mappings()
-            .one_or_none()
-        )
-    except Exception:
-        if scope is not None:
-            scope.rollback()
-        logger.exception("memory failed", bus_msg_id=run_id)
-        raise
-    else:
-        if scope is not None:
-            scope.commit()
-    return None if row is None else dict(row)
-
-
-def _mark_done(connection: Connection, run_id: int, metadata: Mapping[str, object]) -> None:
-    _write(
-        connection,
-        "UPDATE delibero.ingest_step "
-        "SET status = 'done', metadata = CAST(:metadata AS jsonb) "
-        "WHERE run_id = :run_id AND step = 'memory' AND status = 'pending'",
-        {"run_id": run_id, "metadata": json.dumps(metadata)},
-    )
-
-
-def _fail_step(
-    connection: Connection,
-    run_id: int,
-    error: str,
-    metadata: Mapping[str, object] | None,
-) -> None:
-    if metadata is None:
-        _write(
-            connection,
-            "UPDATE delibero.ingest_step "
-            "SET status = 'failed', last_error = :error "
-            "WHERE run_id = :run_id AND step = 'memory' AND status = 'pending'",
-            {"run_id": run_id, "error": error},
-        )
-        return
-    _write(
-        connection,
-        "UPDATE delibero.ingest_step "
-        "SET status = 'failed', last_error = :error, metadata = CAST(:metadata AS jsonb) "
-        "WHERE run_id = :run_id AND step = 'memory' AND status = 'pending'",
-        {"run_id": run_id, "error": error, "metadata": json.dumps(metadata)},
-    )
-
-
-def _write(connection: Connection, statement: str, params: Mapping[str, object]) -> None:
-    scope = connection.begin_nested() if connection.in_transaction() else connection.begin()
-    try:
-        connection.execute(text(statement), dict(params))
-    except Exception:
-        scope.rollback()
-        logger.exception("memory failed", bus_msg_id=params.get("run_id"))
-        raise
-    else:
-        scope.commit()
 
 
 def _id_str(value: object) -> str | None:
