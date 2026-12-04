@@ -199,3 +199,77 @@ def memories_upsert_body(point: MemoryPoint) -> dict[str, object]:
             }
         ]
     }
+
+
+class QdrantFinalizeStore:
+    """Apply ``ready=True`` updates and terminal-failure deletes by ``event_id``."""
+
+    def __init__(
+        self,
+        transport: QdrantTransport,
+        *,
+        chunks_collection: str = COLLECTION,
+        memories_collection: str = MEMORIES_COLLECTION,
+    ) -> None:
+        self._transport = transport
+        self._collections = (chunks_collection, memories_collection)
+
+    def set_ready(self, *, event_id: str) -> None:
+        """Flip ``ready=True`` for points with this ``event_id`` and wait for ack."""
+        point_filter = event_id_filter(event_id)
+        for collection in self._collections:
+            response = self._transport.request(
+                "POST",
+                set_payload_path(collection),
+                {"payload": {"ready": True}, "filter": point_filter},
+            )
+            _require_ack(response)
+
+    def delete_by_event_id(self, *, event_id: str) -> None:
+        """Delete points with this ``event_id`` across chunks and memories and wait."""
+        point_filter = event_id_filter(event_id)
+        for collection in self._collections:
+            response = self._transport.request(
+                "POST",
+                delete_points_path(collection),
+                {"filter": point_filter},
+            )
+            _require_ack(response)
+
+
+def set_payload_path(collection: str) -> str:
+    """The filter payload-update path. Waits for acknowledgement."""
+    return f"/collections/{collection}/points/payload?wait=true"
+
+
+def delete_points_path(collection: str) -> str:
+    """The filter delete path. Waits for acknowledgement."""
+    return f"/collections/{collection}/points/delete?wait=true"
+
+
+def event_id_filter(event_id: str) -> dict[str, object]:
+    """Filter strictly on exact ``event_id`` match."""
+    cleaned = event_id.strip()
+    if not cleaned:
+        raise ValueError("event_id must be non-empty")
+    return {"must": [{"key": "event_id", "match": {"value": cleaned}}]}
+
+
+def ready_search_filter(
+    *,
+    tenant_id: str,
+    project_id: str,
+    extra: Sequence[Mapping[str, object]] = (),
+) -> dict[str, object]:
+    """Build a Qdrant search filter that always excludes ``ready=False`` points."""
+    tenant = tenant_id.strip()
+    project = project_id.strip()
+    if not tenant or not project:
+        raise ValueError("tenant_id and project_id must be non-empty")
+    must: list[Mapping[str, object]] = [
+        {"key": "tenant_id", "match": {"value": tenant}},
+        {"key": "project_id", "match": {"value": project}},
+        {"key": "ready", "match": {"value": True}},
+        *extra,
+    ]
+    return {"must": must}
