@@ -148,7 +148,7 @@ Two collections. Search reads points with `ready = true`.
 
 `chunks`. The point id is a UUIDv5 of the event id. Named vectors are dense `text` and optional dense `audio`. BM25 is a full-text index on the payload `quote`. The payload is `tenant_id`, `project_id`, `session_id`, `speaker_id`, `turns`, `quote`, `start_at`, `end_at`, the media pointer, `event_id`, `bus_msg_id`, and `ready`.
 
-`memories`. The point id is a UUIDv5 of the event id, the kind, and the speaker id. Named vectors are dense `text` and sparse `bm25`. The payload is `kind` (`session` or `user`), `text`, `tenant_id`, `project_id`, `session_id`, `chunk_id`, `speaker_id`, `hot_user_id`, the step metadata, `event_id`, `bus_msg_id`, and `ready`.
+`memories`. The point id is a UUIDv5 of the event id, the kind, and the speaker id. Named vector is dense `text`. BM25 is a full-text index on the payload `text`. Qdrant keeps that index; the memory step does not build or store a sparse vector. The payload is `kind` (`session` or `user`), `text`, `tenant_id`, `project_id`, `session_id`, `chunk_id`, `speaker_id`, `hot_user_id`, the step metadata, `event_id`, `bus_msg_id`, and `ready`.
 
 PostgreSQL and Qdrant do not share a transaction. Qdrant is written first, with ids that a retry overwrites. Every Qdrant call waits for acknowledgement.
 

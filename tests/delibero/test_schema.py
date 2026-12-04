@@ -229,6 +229,7 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
                 "DELIBERO_DATABASE_URL": runtime_url,
                 "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
                 "DELIBERO_PROMPT_VERSION": "prompt-1",
+                "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
             }
         )
         == 0
