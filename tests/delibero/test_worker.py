@@ -413,6 +413,7 @@ def test_entrypoint_stays_in_loop_until_stopped_and_exits_zero(
         "DELIBERO_PROMPT_VERSION": "prompt-1",
         "DELIBERO_TENANT_ID": _TENANT,
         "DELIBERO_BUS_URL": "pgmq://ceho",
+        "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
         "DELIBERO_POLL_INTERVAL_SECONDS": "0.01",
     }
 

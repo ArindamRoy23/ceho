@@ -234,6 +234,7 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
                 "DELIBERO_PROMPT_VERSION": "prompt-1",
                 "DELIBERO_TENANT_ID": "tenant-1",
                 "DELIBERO_BUS_URL": "pgmq://ceho",
+                "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
             },
             stop_event=stop,
         )

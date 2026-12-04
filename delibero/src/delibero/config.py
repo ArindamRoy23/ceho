@@ -1,8 +1,9 @@
 """Settings for the Delibero process.
 
 The process reads ``DELIBERO_DATABASE_URL``, the embedding model id, the
-prompt version, and ``LOG_LEVEL``. It has no setting that selects the
-producer's database, a sparse encoder, or object storage.
+prompt version, the LLM model id, the tenant id, the bus URL, and
+``LOG_LEVEL``. It has no setting that selects the producer's database, a
+sparse encoder, or object storage.
 """
 
 from __future__ import annotations
@@ -28,8 +29,10 @@ class ConfigurationError(ValueError):
 class Settings:
     """The database, tenant, bus, and model ids this process is configured with.
 
-    Object storage credentials are not settings of the text path. The audio
-    reader is supplied to the audio stage by the caller.
+    Provider credentials (such as ``OPENROUTER_API_KEY``) are resolved directly
+    by LiteLLM from the process environment for the configured model. Object
+    storage credentials are not settings of the text path. The audio reader is
+    supplied to the audio stage by the caller.
     """
 
     database_url: str
@@ -37,6 +40,7 @@ class Settings:
     prompt_version: str
     tenant_id: str
     bus_url: str = field(repr=False)
+    llm_model_id: str
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS
 
     @classmethod
@@ -56,6 +60,7 @@ class Settings:
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
             tenant_id=_required(source, "DELIBERO_TENANT_ID"),
             bus_url=_required(source, "DELIBERO_BUS_URL"),
+            llm_model_id=_required(source, "DELIBERO_LLM_MODEL"),
             poll_interval_seconds=_poll_interval(source),
         )
 

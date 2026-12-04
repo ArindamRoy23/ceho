@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, worker poll loop, control-plane store, the ingest run, and the vectorize step. Memory, finalize, Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, and the finalize step. Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -20,7 +20,7 @@ A third package that held only the logger was rejected for this slice. The logge
 
 `DELIBERO_DATABASE_URL` is the only database setting. There is no fallback to `DATABASE_URL`. A missing, empty, or whitespace value fails startup with `DELIBERO_DATABASE_URL must be configured`. A value that is not an absolute `postgresql` or `postgres` URI fails with `DELIBERO_DATABASE_URL must be an absolute postgresql URI`.
 
-`DELIBERO_EMBEDDING_MODEL_ID`, `DELIBERO_PROMPT_VERSION`, `DELIBERO_TENANT_ID`, and `DELIBERO_BUS_URL` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. `DELIBERO_POLL_INTERVAL_SECONDS` defaults to `1.0` when unset and rejects non-positive or non-numeric values with `DELIBERO_POLL_INTERVAL_SECONDS must be a positive number`. Embedding and prompt ids are identifiers copied onto the chunk. They do not choose a vendor. BM25 is not a process setting. Qdrant scores it from a full-text index on the payload `quote`. There is no object-storage setting on this process. The text path never receives one.
+`DELIBERO_EMBEDDING_MODEL_ID`, `DELIBERO_PROMPT_VERSION`, `DELIBERO_LLM_MODEL`, `DELIBERO_TENANT_ID`, and `DELIBERO_BUS_URL` are required too. Each missing or blank value fails startup with `<NAME> must be configured`. `DELIBERO_POLL_INTERVAL_SECONDS` defaults to `1.0` when unset and rejects non-positive or non-numeric values with `DELIBERO_POLL_INTERVAL_SECONDS must be a positive number`. `DELIBERO_EMBEDDING_MODEL_ID` and `DELIBERO_PROMPT_VERSION` are identifiers copied onto the chunk and memory points. `DELIBERO_LLM_MODEL` is the model id passed to `pydantic_ai_litellm.LiteLLMModel` (such as an OpenRouter id `openrouter/…`). Provider API keys (such as `OPENROUTER_API_KEY`) are not stored on `Settings`; LiteLLM autodetects the configured provider's key from the environment and raises if missing, so credentials are never held by `Settings`, logged, or copied onto any point. Embedding and prompt ids do not choose a vendor. BM25 is Qdrant's full-text index on the payload (`quote` on `chunks` and `text` on `memories`). This process does not build or store a sparse vector. There is no sparse-encoder setting and no object-storage setting on this process. The text path never receives one.
 
 The Alembic environment reads that same variable and ignores `DATABASE_URL`. Hot's history stays in `public.alembic_version` and migrates only `ceho_core`. Delibero's history is `delibero.alembic_version`. The two histories can sit on one Postgres instance during development and cannot revise each other. The operator command is:
 
@@ -157,6 +157,39 @@ Each call to `run_iteration` reads one message from `BusReader`, hands it to `ac
 
 Logs on this path carry `bus_msg_id`, `event_id`, `event_type`, `project_id`, `tenant_id`, and `step`, and omit quotes and bus URL credentials.
 
+## Memory
+
+`write_memory` in `delibero.memory` runs one Pydantic AI agent call per vectorized chunk after the `vectorize` step is `done` and the chunk point exists with `ready=false`. The audio vector is not a gate. Concerns are split into dedicated modules:
+
+- `delibero.embeddings` (`LiteLLMTextEmbedder`) wraps `litellm.embedding` using `DELIBERO_EMBEDDING_MODEL_ID` with no dependency on memory orchestration.
+- `delibero.memory.types` defines domain dataclasses, errors, protocols, and deterministic memory point IDs.
+- `delibero.memory.browser` enforces tenant, project, and `ready=true` filtering on Qdrant reads and session turn ordering.
+- `delibero.memory.agent` (`PydanticAIMemoryCaller`) wraps `pydantic_ai_litellm.LiteLLMModel` configured with `DELIBERO_LLM_MODEL`, enforces Pydantic AI structured output (`MemoryAgentOutput`), and registers the scoped browse tools. LiteLLM autodetects provider credentials from the environment. Pydantic AI's HTTP `LiteLLMProvider` is not used.
+- `delibero.memory.validation` performs pure model-response validation against chunk identity.
+- `delibero.memory.points` extracts chunk context and constructs `MemoryPoint` objects.
+- `delibero.memory.repository` executes SQLAlchemy statements against the mapped models (`Project`, `IngestRun`, `IngestStep`) for run loading and step transitions.
+- `delibero.memory.pipeline` orchestrates `write_memory`.
+
+Per-session ordering follows `turn_index` (the producer sequence, 0-based). Turn index 0 runs with no previous session memory. A later `turn_index` waits until every smaller index in the same tenant, project, and session has a `ready=true` session memory, without holding other sessions. The previous session memory passed to the agent is the `ready=true` session memory with the greatest `bus_msg_id` for that session. Tool queries (`browse_chunks` and `browse_memories`) are wrapped in `ScopedBrowser`, which filters every returned point to `ready=true` and the run's tenant and project.
+
+`validate_memory_response` is a pure check run before any Qdrant write. It requires `session_id`, `turn_id`, `start_at`, and `end_at` to match the chunk, requires a non-empty `session_memory` citing only this chunk's `(session_id, turn_id)` pair, allows zero or one entry in `user_memories` for this turn's `speaker_id`, rejects unknown fields, `audio`, citations, or a second user memory, rejects a `hot_user_id` when the speaker is unlinked, and rejects a contradictory `hot_user_id` when the speaker is linked (filling it from the event when omitted). Any failure writes zero points, leaves the chunk untouched, and marks the `memory` step `failed`.
+
+On success, the handler embeds the memory texts via `litellm.embedding` and upserts one session point and at most one user point to Qdrant's `memories` collection (`PUT /collections/memories/points?wait=true`). Point ids are UUIDv5 of `event_id`, `kind`, and `speaker_id` under `uuid5(NAMESPACE_URL, "delibero/memories")`. The only named vector is dense `text` (no `audio` and no sparse vector). Lexical match is Qdrant's BM25 full-text index on the payload field `text` (`PUT /collections/memories/index?wait=true`, text scoring type `bm25`). The memory step does not build or store a sparse vector. Both points carry `ready=false`, `chunk_id`, and `model_id`, `prompt_version`, and `validation_passed` matching the step metadata. `OPENROUTER_API_KEY` is never stored on a point or logged. If a point write is not acknowledged, the step stays not-done so finalize cannot claim it. This step never sets `ready=true` and never updates `latest_bus_msg_id`.
+
+Logs on this path carry `event_id`, `session_id`, `turn_id`, and `speaker_id`, and omit memory text, quotes, prompts, and credentials.
+
+## Finalize and attempt budget
+
+`finalize_run` in `delibero.finalize` finishes an accepted run once every earlier step (`new`, `vectorize`, `memory`, `delete`) is `done`. PostgreSQL and Qdrant do not share a transaction, so Qdrant always runs first and waits for acknowledgement (`wait=true`).
+
+`QdrantFinalizeStore` in `delibero.qdrant` sets `ready=true` across `chunks` and `memories` with `POST /collections/{collection}/points/payload?wait=true` filtered strictly by exact `event_id` (`event_id_filter`). A point whose quote merely contains the id stays `ready=false`. Only after Qdrant acknowledges does one PostgreSQL transaction mark `finalize` `done`, set `ingest_run.status = 'done'` and `finished_at = now()`, and advance `delibero.project.latest_bus_msg_id` with `WHERE project_id = :project_id AND (latest_bus_msg_id IS NULL OR latest_bus_msg_id < :run_id)`. A smaller or equal id matches zero rows, so `latest_bus_msg_id` never moves backward and `updated_at` is not bumped unnecessarily.
+
+If Qdrant does not acknowledge `set_ready`, the PostgreSQL transaction does not run. If the process crashes after Qdrant acknowledges and before PostgreSQL commits, retrying `finalize_run` idempotently sets `ready=true` again and commits once. Search queries use `ready_search_filter`, which always includes `ready=true` so unfinished points are invisible.
+
+The attempt budget for a retryable step is 5 (`MAX_ATTEMPTS = 5`). `claim_retryable_step` claims a pending step whose predecessors are `done` and whose `attempt_count < 5`, incrementing `attempt_count`. `handle_step_failure` leaves the step `pending` (retryable) and the run `accepted` while `attempt_count < 5`, keeping points and `latest_bus_msg_id` unchanged. On the fifth failure (`attempt_count >= 5`), it deletes points by exact `event_id` across `chunks` and `memories` (`POST /collections/{collection}/points/delete?wait=true`), waits for acknowledgement, and only then marks the step and run `failed` with `finished_at = now()` while leaving `latest_bus_msg_id` unchanged. If deletion is not acknowledged, the run stays `accepted` so deletion retries. `delete_failed_run_points` repeats deletion idempotently.
+
+Logs on this path carry `bus_msg_id`, `event_id`, `project_id`, and `attempt_count`, and omit point payloads.
+
 ## What this slice does not decide
 
-Memory points, finishing a run, advancing `latest_bus_msg_id`, setting `ready=true`, removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
+Removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
