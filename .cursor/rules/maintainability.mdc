@@ -1,0 +1,34 @@
+---
+description: Module and function size limits and separation of concerns
+alwaysApply: true
+---
+
+# Code maintainability
+
+Applies to hand-written logic, including tests. Not to generated code,
+migrations, lockfiles, or data-only modules.
+
+## Size
+- Modules: reconsider the design past 400 lines; never exceed 1000.
+- Functions: reconsider past 50 lines; never exceed 100.
+- Split by concern. Do not compress formatting, shorten names, or merge
+  concerns to fit.
+
+## Structure
+- One module, one concern, even if mixed concerns would fit the limit.
+- Entry functions read as a sequence of named steps.
+- Prefer named intermediate values and early returns over nesting and
+  clever one-liners.
+- If a flag makes a function do two different jobs, write two functions.
+
+## Dependencies
+- Pass I/O, storage, and external clients in from the edge.
+- Add an interface or extension point only when there is a real second
+  implementation or a test needs it.
+- Subtypes and implementations honor the caller's contract.
+
+## Existing code
+- Don't make an oversized module or function substantially bigger. Put new
+  logic in a focused unit.
+- Small fixes may be made in place.
+- Propose larger refactors separately instead of mixing them into the change.

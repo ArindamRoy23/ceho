@@ -26,13 +26,16 @@ class ConfigurationError(ValueError):
 class Settings:
     """The database and the model ids this process is configured with.
 
-    Object storage credentials are not settings of the text path. The audio
-    reader is supplied to the audio stage by the caller.
+    Provider credentials (such as ``OPENROUTER_API_KEY``) are resolved directly
+    by LiteLLM from the process environment for the configured model. Object
+    storage credentials are not settings of the text path. The audio reader is
+    supplied to the audio stage by the caller.
     """
 
     database_url: str
     embedding_model_id: str
     prompt_version: str
+    llm_model_id: str
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Settings:
@@ -49,6 +52,7 @@ class Settings:
             database_url=_database_url(source),
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
+            llm_model_id=_required(source, "DELIBERO_LLM_MODEL"),
         )
 
 
