@@ -18,7 +18,6 @@ from delibero.memory import (
     MemoryPoint,
     MemoryRequest,
     MemoryValidationError,
-    bm25_sparse_vector,
     memory_point_id,
     validate_memory_response,
     write_memory,
@@ -28,6 +27,8 @@ from delibero.qdrant import (
     QdrantMemoryStore,
     memories_collection_spec,
     memories_upsert_path,
+    memory_text_index_body,
+    memory_text_index_path,
 )
 from delibero.vectorize import (
     ChunkPoint,
@@ -211,7 +212,6 @@ class InMemoryMemoryStore:
                 self.points[point_id] = MemoryPoint(
                     point_id=point.point_id,
                     dense_text=point.dense_text,
-                    sparse_bm25=point.sparse_bm25,
                     payload=payload,
                 )
 
@@ -278,38 +278,36 @@ def test_memory_module_does_not_import_hot_or_litellm_provider() -> None:
         assert "DATABASE_URL" not in source
 
 
-def test_bm25_sparse_vector_is_local_and_deterministic() -> None:
-    first = bm25_sparse_vector("Pilot ship pilot next week!")
-    second = bm25_sparse_vector("pilot next week ship pilot")
-
-    assert first == second
-    assert len(first.indices) == len(first.values) == 4
-    assert list(first.indices) == sorted(set(first.indices))
-    assert max(first.values) == 2.0
-    assert bm25_sparse_vector("   ").indices == ()
-
-
-def test_qdrant_memories_collection_has_text_and_bm25_only() -> None:
+def test_qdrant_memories_collection_uses_dense_text_and_bm25_payload_index() -> None:
     spec = memories_collection_spec(text_size=4)
     vectors = spec["vectors"]
-    sparse = spec["sparse_vectors"]
     assert isinstance(vectors, dict)
     assert set(vectors) == {"text"}
     assert "audio" not in vectors
-    assert isinstance(sparse, dict)
-    assert set(sparse) == {"bm25"}
+    assert "bm25" not in vectors
+    assert "sparse_vectors" not in spec
 
     transport = RecordingTransport()
     store = QdrantMemoryStore(transport)
     point = MemoryPoint(
         point_id=memory_point_id(event_id="evt-1", kind="session", speaker_id=None),
         dense_text=(0.5, 0.25),
-        sparse_bm25=bm25_sparse_vector("ship pilot"),
         payload={"kind": "session", "text": "ship pilot", "ready": False},
     )
+    store.ensure_text_index()
     store.upsert(point)
 
-    method, path, body = transport.calls[0]
+    index_method, index_path, index_body = transport.calls[0]
+    assert index_method == "PUT"
+    assert index_path == memory_text_index_path(MEMORIES_COLLECTION)
+    assert "wait=true" in index_path
+    assert index_body == memory_text_index_body()
+    assert index_body["field_name"] == "text"
+    schema = index_body["field_schema"]
+    assert isinstance(schema, dict)
+    assert schema["scoring"] == {"type": "bm25"}
+
+    method, path, body = transport.calls[1]
     assert method == "PUT"
     assert path == memories_upsert_path(MEMORIES_COLLECTION)
     assert "wait=true" in path
@@ -317,12 +315,28 @@ def test_qdrant_memories_collection_has_text_and_bm25_only() -> None:
     assert isinstance(points, list) and len(points) == 1
     vector = points[0]["vector"]
     assert isinstance(vector, dict)
-    assert set(vector) == {"text", "bm25"}
+    assert set(vector) == {"text"}
+    assert "bm25" not in vector
     assert "audio" not in vector
     assert vector["text"] == [0.5, 0.25]
-    bm25 = vector["bm25"]
-    assert isinstance(bm25, dict)
-    assert set(bm25) == {"indices", "values"}
+    payload = points[0]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["text"] == "ship pilot"
+
+
+def test_unacknowledged_memory_text_index_raises() -> None:
+    transport = RecordingTransport(acknowledged=False)
+
+    with pytest.raises(StoreError, match="point was not acknowledged"):
+        QdrantMemoryStore(transport).ensure_text_index()
+    assert transport.calls[0][1] == memory_text_index_path(MEMORIES_COLLECTION)
+
+
+def test_memory_package_does_not_compute_local_sparse_vectors() -> None:
+    import delibero.memory as memory_pkg
+
+    assert not hasattr(memory_pkg, "bm25_sparse_vector")
+    assert not hasattr(memory_pkg, "SparseVector")
 
 
 def test_validation_is_pure_and_does_not_call_qdrant() -> None:
@@ -372,8 +386,10 @@ def test_unlinked_speaker_writes_session_and_user_memory(migrated_database: str)
             assert "hot_user_id" not in session_pt.payload
             assert "hot_user_id" not in user_pt.payload
             assert user_pt.payload["speaker_id"] == "7"
-            assert session_pt.dense_text and session_pt.sparse_bm25.indices
-            assert user_pt.dense_text and user_pt.sparse_bm25.indices
+            assert session_pt.dense_text and session_pt.payload["text"]
+            assert user_pt.dense_text and user_pt.payload["text"]
+            assert not hasattr(session_pt, "sparse_bm25")
+            assert not hasattr(user_pt, "sparse_bm25")
             assert "citations" not in user_pt.payload
 
             step = _steps(connection, 10)["memory"]
@@ -1106,7 +1122,6 @@ def _ready_memory_point(
     return MemoryPoint(
         point_id=memory_point_id(event_id=event_id, kind="session", speaker_id=None),
         dense_text=(1.0, 2.0),
-        sparse_bm25=bm25_sparse_vector(text),
         payload={
             "kind": "session",
             "text": text,

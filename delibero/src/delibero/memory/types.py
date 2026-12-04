@@ -21,20 +21,15 @@ class MemoryCallError(Exception):
 
 
 @dataclass(frozen=True)
-class SparseVector:
-    """A local token-frequency sparse vector for Qdrant's ``bm25`` slot."""
-
-    indices: tuple[int, ...]
-    values: tuple[float, ...]
-
-
-@dataclass(frozen=True)
 class MemoryPoint:
-    """One point for the ``memories`` collection. No ``audio`` vector exists."""
+    """One point for the ``memories`` collection.
+
+    Named dense ``text`` vector only; BM25 is Qdrant's full-text payload index
+    on ``text``. No ``audio`` vector exists.
+    """
 
     point_id: str
     dense_text: tuple[float, ...]
-    sparse_bm25: SparseVector
     payload: Mapping[str, object]
 
 

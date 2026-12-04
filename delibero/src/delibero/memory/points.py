@@ -1,35 +1,13 @@
-"""Chunk-context extraction, local BM25 sparse vectors, and memory-point building."""
+"""Chunk-context extraction and memory-point building."""
 
 from __future__ import annotations
 
-import hashlib
-import re
-from collections import Counter
 from collections.abc import Mapping, Sequence
 
 from delibero.memory.repository import RunState
-from delibero.memory.types import ChunkContext, MemoryPoint, SparseVector, memory_point_id
+from delibero.memory.types import ChunkContext, MemoryPoint, memory_point_id
 from delibero.memory.validation import id_str, time_str
 from delibero.vectorize import ChunkPoint
-
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
-
-
-def bm25_sparse_vector(content: str) -> SparseVector:
-    """Build a local deterministic sparse token vector with no model call."""
-    counts = Counter(_TOKEN_RE.findall(content.lower()))
-    if not counts:
-        return SparseVector(indices=(), values=())
-    by_index: dict[int, float] = {}
-    for token, count in counts.items():
-        digest = hashlib.blake2b(token.encode("utf-8"), digest_size=4).digest()
-        index = int.from_bytes(digest, "big")
-        by_index[index] = by_index.get(index, 0.0) + float(count)
-    ordered = sorted(by_index.items())
-    return SparseVector(
-        indices=tuple(index for index, _ in ordered),
-        values=tuple(value for _, value in ordered),
-    )
 
 
 def build_chunk_context(
@@ -102,7 +80,7 @@ def build_memory_point(
     dense_text: tuple[float, ...],
     metadata: Mapping[str, object],
 ) -> MemoryPoint:
-    """Build one ``ready=False`` memory point with dense text and local BM25 vectors."""
+    """Build one ``ready=False`` memory point with dense ``text`` vector only."""
     payload: dict[str, object] = {
         "kind": kind,
         "text": content,
@@ -123,7 +101,6 @@ def build_memory_point(
     return MemoryPoint(
         point_id=memory_point_id(event_id=chunk.event_id, kind=kind, speaker_id=speaker_id),
         dense_text=dense_text,
-        sparse_bm25=bm25_sparse_vector(content),
         payload=payload,
     )
 

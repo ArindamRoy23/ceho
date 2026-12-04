@@ -7,7 +7,7 @@ lives in its own module:
 - ``browser``: tenant/project/readiness-scoped Qdrant browsing and ordering
 - ``agent``: Pydantic AI + ``LiteLLMModel`` memory caller
 - ``validation``: pure model-response validation against chunk identity
-- ``points``: chunk context extraction, local BM25 sparse vectors, point construction
+- ``points``: chunk context extraction and memory-point construction
 - ``repository``: SQLAlchemy run/step persistence
 - ``pipeline``: ``write_memory`` orchestration
 """
@@ -15,7 +15,6 @@ lives in its own module:
 from delibero.memory.agent import PydanticAIMemoryCaller
 from delibero.memory.browser import ScopedBrowser
 from delibero.memory.pipeline import write_memory
-from delibero.memory.points import bm25_sparse_vector
 from delibero.memory.types import (
     ChunkContext,
     ChunkReader,
@@ -27,7 +26,6 @@ from delibero.memory.types import (
     MemoryRequest,
     MemoryStore,
     MemoryValidationError,
-    SparseVector,
     ValidatedMemory,
     ValidatedUserMemory,
     memory_point_id,
@@ -47,10 +45,8 @@ __all__ = [
     "MemoryValidationError",
     "PydanticAIMemoryCaller",
     "ScopedBrowser",
-    "SparseVector",
     "ValidatedMemory",
     "ValidatedUserMemory",
-    "bm25_sparse_vector",
     "memory_point_id",
     "validate_memory_response",
     "write_memory",

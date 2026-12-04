@@ -5,16 +5,19 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from delibero.memory.agent import PydanticAIMemoryCaller
+import pytest
+from delibero.memory.agent import MemoryAgentOutput, PydanticAIMemoryCaller
 from delibero.memory.browser import ScopedBrowser
-from delibero.memory.types import ChunkContext, MemoryPoint, MemoryRequest
+from delibero.memory.types import ChunkContext, MemoryCallError, MemoryPoint, MemoryRequest
+from delibero.memory.validation import validate_memory_response
 from delibero.vectorize import ChunkPoint, chunk_point_id
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic import ValidationError
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 ROOT = Path(__file__).resolve().parents[3]
 AGENT = ROOT / "delibero" / "src" / "delibero" / "memory" / "agent.py"
-_LLM_MODEL = "openrouter/anthropic/claude-3.5-sonnet"
+_LLM_MODEL = "openrouter/openai/gpt-4o-mini"
 
 
 class _EmptyChunks:
@@ -67,21 +70,37 @@ def test_agent_module_uses_litellm_model_and_not_litellm_provider() -> None:
     assert "LiteLLMProvider" not in source
 
 
-def test_pydantic_ai_caller_registers_scoped_browse_tools() -> None:
+def test_pydantic_ai_caller_uses_structured_output_and_registers_browse_tools() -> None:
     seen_tools: list[str] = []
+    seen_output_tools: list[str] = []
+    allow_text: list[bool] = []
 
     def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         seen_tools.extend(tool.name for tool in info.function_tools)
+        seen_output_tools.extend(tool.name for tool in info.output_tools)
+        allow_text.append(info.allow_text_output)
+        output_tool = info.output_tools[0].name
         return ModelResponse(
             parts=[
-                TextPart(
-                    content=(
-                        '{"session_id":"session-1","turn_id":"18",'
-                        '"start_at":"2026-10-31T09:00:00Z","end_at":"2026-10-31T09:00:01Z",'
-                        '"session_memory":{"text":"Session note.",'
-                        '"turns":[{"session_id":"session-1","turn_id":"18"}]},'
-                        '"user_memories":[]}'
-                    )
+                ToolCallPart(
+                    tool_name=output_tool,
+                    args={
+                        "session_id": "session-1",
+                        "turn_id": "18",
+                        "start_at": "2026-10-31T09:00:00Z",
+                        "end_at": "2026-10-31T09:00:01Z",
+                        "session_memory": {
+                            "text": "Session note.",
+                            "turns": [{"session_id": "session-1", "turn_id": "18"}],
+                        },
+                        "user_memories": [
+                            {
+                                "speaker_id": "7",
+                                "text": "User note.",
+                                "turns": [{"session_id": "session-1", "turn_id": "18"}],
+                            }
+                        ],
+                    },
                 )
             ]
         )
@@ -90,13 +109,67 @@ def test_pydantic_ai_caller_registers_scoped_browse_tools() -> None:
         model_id=_LLM_MODEL,
         model=FunctionModel(fake_model),
     )
-    browser = ScopedBrowser(
+    browser = _empty_browser()
+    request = _sample_request()
+    response = caller.generate(request, browser)
+
+    assert allow_text == [False]
+    assert set(seen_tools) == {"browse_chunks", "browse_memories"}
+    assert seen_output_tools == ["final_result"]
+    validated = validate_memory_response(request.chunk, response)
+    assert validated.session_text == "Session note."
+    assert validated.user_memory is not None
+    assert validated.user_memory.speaker_id == "7"
+    assert validated.user_memory.text == "User note."
+
+
+def test_pydantic_ai_caller_rejects_plain_text_output() -> None:
+    def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart(content="plain unstructured text")])
+
+    caller = PydanticAIMemoryCaller(model_id=_LLM_MODEL, model=FunctionModel(fake_model))
+    with pytest.raises(MemoryCallError, match="memory model call failed"):
+        caller.generate(_sample_request(), _empty_browser())
+
+
+def test_pydantic_ai_caller_propagates_timeout_error() -> None:
+    def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raise TimeoutError("timed out")
+
+    caller = PydanticAIMemoryCaller(model_id=_LLM_MODEL, model=FunctionModel(fake_model))
+    with pytest.raises(TimeoutError, match="timed out"):
+        caller.generate(_sample_request(), _empty_browser())
+
+
+def test_memory_agent_output_forbids_extra_fields() -> None:
+    with pytest.raises(ValidationError):
+        MemoryAgentOutput.model_validate(
+            {
+                "session_id": "session-1",
+                "turn_id": "18",
+                "start_at": "2026-10-31T09:00:00Z",
+                "end_at": "2026-10-31T09:00:01Z",
+                "session_memory": {
+                    "text": "Session note.",
+                    "turns": [{"session_id": "session-1", "turn_id": "18"}],
+                },
+                "user_memories": [],
+                "unexpected": True,
+            }
+        )
+
+
+def _empty_browser() -> ScopedBrowser:
+    return ScopedBrowser(
         tenant_id="tenant-1",
         project_id="project-1",
         chunks=_EmptyChunks(),
         memories=_EmptyMemories(),
     )
-    request = MemoryRequest(
+
+
+def _sample_request() -> MemoryRequest:
+    return MemoryRequest(
         chunk=ChunkContext(
             point_id=chunk_point_id("evt-1"),
             event_id="evt-1",
@@ -114,7 +187,3 @@ def test_pydantic_ai_caller_registers_scoped_browse_tools() -> None:
         ),
         previous_session_memory=None,
     )
-    response = caller.generate(request, browser)
-    assert isinstance(response, dict)
-    assert response["session_id"] == "session-1"
-    assert set(seen_tools) == {"browse_chunks", "browse_memories"}
