@@ -208,6 +208,9 @@ class _EmptyBus:
     def read_one(self) -> None:
         return None
 
+    def mark_recorded(self, bus_msg_id: int) -> None:
+        """No queue row exists in this double."""
+
 
 class _Engine:
     def connect(self) -> _ConnCtx:

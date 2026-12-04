@@ -88,6 +88,62 @@ def test_transcript_created_inserts_one_accepted_run(
         engine.dispose()
 
 
+def test_recorded_callback_runs_for_a_stored_run_and_a_redelivery(
+    migrated_database: str,
+) -> None:
+    recorded: list[str] = []
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            accept(
+                connection,
+                _message(),
+                on_recorded=lambda: recorded.append("stored"),
+            )
+            accept(
+                connection,
+                _message(),
+                on_recorded=lambda: recorded.append("same-message"),
+            )
+            accept(
+                connection,
+                _message(bus_msg_id=11),
+                on_recorded=lambda: recorded.append("same-event"),
+            )
+            rejected = accept(
+                connection,
+                _message(bus_msg_id=12, event_id="evt-bad", event_type="unknown.event"),
+                on_recorded=lambda: recorded.append("rejected"),
+            )
+        assert recorded == ["stored", "same-message", "same-event", "rejected"]
+        assert rejected is not None and rejected.status == "failed"
+    finally:
+        engine.dispose()
+
+
+def test_recorded_callback_does_not_run_when_no_run_is_stored(
+    migrated_database: str,
+) -> None:
+    recorded: list[str] = []
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            accept(
+                connection,
+                _message(tenant_id="other-tenant"),
+                on_recorded=lambda: recorded.append("tenant"),
+            )
+            accept(
+                connection,
+                _message(event_id="  "),
+                on_recorded=lambda: recorded.append("identity"),
+            )
+            assert _runs(connection) == []
+        assert recorded == []
+    finally:
+        engine.dispose()
+
+
 def test_redelivery_of_the_same_message_changes_nothing(migrated_database: str) -> None:
     calls: list[str] = []
     engine = create_database_engine(migrated_database)
@@ -329,6 +385,75 @@ def test_worker_claims_vectorize_then_memory(migrated_database: str) -> None:
             memory = claim_next(connection)
             assert memory is not None and memory.step == "memory"
             assert _steps(connection, 10)["finalize"][1] == 0
+    finally:
+        engine.dispose()
+
+
+def test_later_run_of_the_same_session_waits_while_the_first_is_open(
+    migrated_database: str,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            accept(connection, _message())
+            accept(
+                connection,
+                _message(bus_msg_id=11, event_id="evt-2", turn_id="19"),
+            )
+            first = claim_next(connection)
+            second = claim_next(connection)
+            assert first is not None
+            assert first.run_id == 10
+            assert first.step == "vectorize"
+            assert second is None
+            _mark_steps_done(connection, 10, ("vectorize", "memory", "finalize"))
+            later = claim_next(connection)
+            assert later is not None
+            assert later.run_id == 11
+            assert later.step == "vectorize"
+    finally:
+        engine.dispose()
+
+
+def test_another_session_can_be_claimed_while_the_first_step_is_open(
+    migrated_database: str,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            accept(connection, _message())
+            accept(
+                connection,
+                _message(bus_msg_id=11, event_id="evt-2", session_id="session-2", turn_id="19"),
+            )
+            first = claim_next(connection)
+            second = claim_next(connection)
+            assert first is not None and first.run_id == 10 and first.step == "vectorize"
+            assert second is not None and second.run_id == 11 and second.step == "vectorize"
+    finally:
+        engine.dispose()
+
+
+def test_finalize_waits_while_an_older_run_in_the_project_is_open(
+    migrated_database: str,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            accept(connection, _message())
+            accept(
+                connection,
+                _message(bus_msg_id=11, event_id="evt-2", session_id="session-2", turn_id="19"),
+            )
+            _mark_steps_done(connection, 11, ("vectorize", "memory"))
+            claimed = claim_next(connection)
+            assert claimed is not None and claimed.run_id == 10 and claimed.step == "vectorize"
+            assert claim_next(connection) is None
+            _mark_steps_done(connection, 10, ("vectorize", "memory", "finalize"))
+            finalize = claim_next(connection)
+            assert finalize is not None
+            assert finalize.run_id == 11
+            assert finalize.step == "finalize"
     finally:
         engine.dispose()
 
@@ -638,6 +763,7 @@ def accept(
     *,
     chunks: FakeChunks | None = None,
     on_accepted: Callable[[], None] | None = None,
+    on_recorded: Callable[[], None] | None = None,
 ) -> IngestRecord | None:
     return accept_message(
         connection,
@@ -645,7 +771,20 @@ def accept(
         tenant_id=_TENANT,
         chunks=chunks or FakeChunks(),
         on_accepted=on_accepted,
+        on_recorded=on_recorded,
     )
+
+
+def _mark_steps_done(connection: Connection, run_id: int, steps: tuple[str, ...]) -> None:
+    for step in steps:
+        connection.execute(
+            text(
+                "UPDATE delibero.ingest_step SET status = 'done' "
+                "WHERE run_id = :run_id AND step = :step"
+            ),
+            {"run_id": run_id, "step": step},
+        )
+    connection.commit()
 
 
 def _message(**overrides: object) -> dict[str, object]:

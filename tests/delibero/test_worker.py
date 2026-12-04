@@ -14,6 +14,7 @@ from delibero.db import create_database_engine
 from delibero.ingest import accept_message
 from delibero.main import run
 from delibero.worker import (
+    PgmqBusReader,
     StepHandlers,
     mark_step_done,
     reset_stale_claims,
@@ -44,16 +45,29 @@ class FakeBus:
         self.read_calls = 0
         self.archived = 0
         self.deleted = 0
+        self.fail_mark = False
 
     def read_one(self) -> Mapping[str, object] | None:
         self.read_calls += 1
         if self.error is not None:
             raise self.error
-        if not self._queue:
-            return None
-        msg = self._queue.pop(0)
-        self.in_flight.append(msg)
-        return msg
+        index = 0
+        while index < len(self._queue):
+            msg = self._queue[index]
+            if msg.get("ceho_accepted") is True:
+                index += 1
+                continue
+            self._queue.pop(index)
+            self.in_flight.append(msg)
+            return msg
+        return None
+
+    def mark_recorded(self, bus_msg_id: int) -> None:
+        if self.fail_mark:
+            raise RuntimeError("mark failed")
+        for msg in [*self._queue, *self.in_flight]:
+            if msg.get("bus_msg_id") == bus_msg_id:
+                msg["ceho_accepted"] = True
 
     def expire_visibility_timeout(self) -> None:
         """Simulate visibility timeout expiry making unread/unrecorded messages visible again."""
@@ -135,6 +149,78 @@ def test_iteration_accepts_transcript_and_runs_steps_in_order(migrated_database:
             assert bus.deleted == 0
             assert _metadata(connection, 10, "vectorize") == {}
             assert not _contains_quote(engine, _QUOTE)
+    finally:
+        engine.dispose()
+
+
+def test_recorded_message_stays_on_the_bus_and_the_next_read_skips_it(
+    migrated_database: str,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    calls: list[tuple[int, str]] = []
+    handlers = _recording_handlers(calls)
+    try:
+        with engine.connect() as connection:
+            bus = FakeBus([_message()])
+            run_iteration(
+                connection,
+                bus=bus,
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=handlers,
+            )
+            bus.expire_visibility_timeout()
+            bus._queue.append(_message(bus_msg_id=11, event_id="evt-2"))
+            run_iteration(
+                connection,
+                bus=bus,
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=handlers,
+            )
+            assert _run_count(connection) == 2
+            assert [run_id for run_id, step in calls if step == "vectorize"] == [10, 11]
+            assert bus.archived == 0
+            assert bus.deleted == 0
+            assert bus._queue[0]["ceho_accepted"] is True
+            assert bus.in_flight[-1]["ceho_accepted"] is True
+    finally:
+        engine.dispose()
+
+
+def test_mark_failure_keeps_the_run_and_retries_the_mark(
+    migrated_database: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    handlers = _recording_handlers([])
+    caplog.set_level(logging.WARNING, logger="delibero.worker")
+    try:
+        with engine.connect() as connection:
+            bus = FakeBus([_message()])
+            bus.fail_mark = True
+            run_iteration(
+                connection,
+                bus=bus,
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=handlers,
+            )
+            assert _run_count(connection) == 1
+            assert bus.in_flight[0].get("ceho_accepted") is not True
+            assert any(record.message == "bus record mark failed" for record in caplog.records)
+
+            bus.fail_mark = False
+            bus.expire_visibility_timeout()
+            run_iteration(
+                connection,
+                bus=bus,
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=handlers,
+            )
+            assert _run_count(connection) == 1
+            assert bus.in_flight[0]["ceho_accepted"] is True
     finally:
         engine.dispose()
 
@@ -327,17 +413,23 @@ def test_two_runs_claim_earlier_first_and_failure_does_not_block_other_run(
 ) -> None:
     engine = create_database_engine(migrated_database)
     calls: list[tuple[int, str]] = []
+    lock = threading.Lock()
 
     def vectorize_handler(run_id: int, step: str) -> None:
-        calls.append((run_id, step))
+        with lock:
+            calls.append((run_id, step))
         if run_id == 10:
             raise RuntimeError("run 10 failed")
 
+    def record(run_id: int, step: str) -> None:
+        with lock:
+            calls.append((run_id, step))
+
     handlers = StepHandlers(
         vectorize=vectorize_handler,
-        memory=lambda run_id, step: calls.append((run_id, step)),
-        delete=lambda run_id, step: calls.append((run_id, step)),
-        finalize=lambda run_id, step: calls.append((run_id, step)),
+        memory=record,
+        delete=record,
+        finalize=record,
     )
     try:
         with engine.connect() as connection:
@@ -347,6 +439,38 @@ def test_two_runs_claim_earlier_first_and_failure_does_not_block_other_run(
                 tenant_id=_TENANT,
                 chunks=_NoChunks(),
             )
+            accept_message(
+                connection,
+                _message(bus_msg_id=11, event_id="e2", session_id="session-2"),
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+            )
+            run_iteration(
+                connection,
+                bus=FakeBus(),
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=handlers,
+            )
+            assert (10, "vectorize") in calls
+            assert (11, "vectorize") in calls
+            assert (11, "memory") in calls
+            assert (11, "finalize") not in calls
+            assert (10, "memory") not in calls
+            assert _steps(connection, 11)["finalize"] == ("pending", 0, None)
+    finally:
+        engine.dispose()
+
+
+def test_same_session_finishes_the_older_run_before_the_newer_one(
+    migrated_database: str,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    calls: list[tuple[int, str]] = []
+    handlers = _recording_handlers(calls)
+    try:
+        with engine.connect() as connection:
+            accept_message(connection, _message(), tenant_id=_TENANT, chunks=_NoChunks())
             accept_message(
                 connection,
                 _message(bus_msg_id=11, event_id="e2"),
@@ -360,11 +484,50 @@ def test_two_runs_claim_earlier_first_and_failure_does_not_block_other_run(
                 chunks=_NoChunks(),
                 handlers=handlers,
             )
-            assert calls[0] == (10, "vectorize")
-            assert (11, "vectorize") in calls
-            assert (11, "memory") in calls
-            assert (11, "finalize") in calls
-            assert (10, "memory") not in calls
+            assert calls == [
+                (10, "vectorize"),
+                (10, "memory"),
+                (10, "finalize"),
+                (11, "vectorize"),
+                (11, "memory"),
+                (11, "finalize"),
+            ]
+    finally:
+        engine.dispose()
+
+
+def test_two_sessions_run_vectorize_together(migrated_database: str) -> None:
+    engine = create_database_engine(migrated_database)
+    barrier = threading.Barrier(2)
+
+    def on_vectorize(run_id: int, step: str) -> None:
+        barrier.wait(timeout=5)
+
+    handlers = StepHandlers(
+        vectorize=on_vectorize,
+        memory=lambda run_id, step: None,
+        delete=lambda run_id, step: None,
+        finalize=lambda run_id, step: None,
+    )
+    try:
+        with engine.connect() as connection:
+            accept_message(connection, _message(), tenant_id=_TENANT, chunks=_NoChunks())
+            accept_message(
+                connection,
+                _message(bus_msg_id=11, event_id="e2", session_id="session-2"),
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+            )
+            run_iteration(
+                connection,
+                bus=FakeBus(),
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=handlers,
+            )
+            assert not barrier.broken
+            assert _steps(connection, 10)["vectorize"][0] == "done"
+            assert _steps(connection, 11)["vectorize"][0] == "done"
     finally:
         engine.dispose()
 
@@ -420,6 +583,83 @@ def test_entrypoint_stays_in_loop_until_stopped_and_exits_zero(
     code = run(env, bus=bus, chunks=_NoChunks(), handlers=handlers, stop_event=stop)
     assert code == 0
     assert calls == [(10, "vectorize"), (10, "memory"), (10, "finalize")]
+
+
+def test_reader_returns_the_oldest_visible_unaccepted_message(
+    migrated_database: str,
+) -> None:
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE SCHEMA IF NOT EXISTS pgmq"))
+            connection.execute(
+                text(
+                    "CREATE TABLE pgmq.q_ceho ("
+                    "msg_id bigint PRIMARY KEY, "
+                    "read_ct integer NOT NULL DEFAULT 0, "
+                    "enqueued_at timestamptz NOT NULL DEFAULT now(), "
+                    "vt timestamptz NOT NULL, "
+                    "message jsonb NOT NULL)"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO pgmq.q_ceho (msg_id, vt, message) VALUES "
+                    "(1, clock_timestamp(), CAST(:old AS jsonb)), "
+                    "(2, clock_timestamp(), CAST(:fresh AS jsonb)), "
+                    "(3, clock_timestamp() + interval '1 hour', CAST(:hidden AS jsonb))"
+                ),
+                {
+                    "old": '{"event_id":"old"}',
+                    "fresh": '{"event_id":"fresh","ceho_accepted":false}',
+                    "hidden": '{"event_id":"hidden"}',
+                },
+            )
+        reader = PgmqBusReader(
+            bus_url="pgmq://ceho",
+            database_url=migrated_database,
+            visibility_timeout_seconds=30,
+        )
+        try:
+            first = reader.read_one()
+            assert first is not None
+            assert first["bus_msg_id"] == 1
+            reader.mark_recorded(1)
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE pgmq.q_ceho SET vt = clock_timestamp() - interval '1 second' "
+                        "WHERE msg_id IN (1, 2)"
+                    )
+                )
+                stored = connection.execute(
+                    text("SELECT message, read_ct FROM pgmq.q_ceho WHERE msg_id = 1")
+                ).one()
+                index = connection.execute(
+                    text(
+                        "SELECT indexdef FROM pg_indexes "
+                        "WHERE schemaname = 'pgmq' AND indexname = 'q_ceho_unaccepted'"
+                    )
+                ).scalar_one()
+            assert stored.message["ceho_accepted"] is True
+            assert int(stored.read_ct) == 1
+            assert "ceho_accepted" in str(index)
+            second = reader.read_one()
+            assert second is not None
+            assert second["bus_msg_id"] == 2
+            reader.mark_recorded(2)
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE pgmq.q_ceho SET vt = clock_timestamp() - interval '1 second' "
+                        "WHERE msg_id = 2"
+                    )
+                )
+            assert reader.read_one() is None
+        finally:
+            reader.close()
+    finally:
+        engine.dispose()
 
 
 def test_mark_step_done_leaves_metadata_and_latest_unchanged(migrated_database: str) -> None:

@@ -52,13 +52,13 @@ The ingest unit is one published turn. Hot emits it as `transcript.created`. The
 
 The payload carries the turn text, the session speaker, the start and end, and an optional media pointer (`media_object_id` and the start and end offsets). The audio bytes stay in hot's object storage. A commit with no media pointer is still a valid text commit.
 
-A repeated delivery of the same event id changes nothing. The bus keeps the message after the listener reads it, and clears it on its own retention. Citations do not point at that message. The bus assigns an increasing message id for the whole queue. That id is not a hot turn id.
+A repeated delivery of the same event id changes nothing. Once the run is stored, that bus message is marked so a later poll skips it. The bus keeps the message until its own retention clears it. Citations do not point at that message. The bus assigns an increasing message id for the whole queue. That id is not a hot turn id.
 
 ## 4. Processor pipeline
 
 Delibero has two parts. The processor pipeline accepts events and finishes the records features are allowed to read. The features are Ask, topic reports, and an experimental vote. A feature does not read a turn the pipeline has not finished.
 
-One process polls the bus, claims a message, and branches on the event type. The first transaction inserts the run and its `new` step. `bus_msg_id` is the primary key. `event_id` is unique, because hot can send the same event again under a new message id. A redelivery does not enter the pipeline again. This transaction does not move the project's latest bus id.
+One process polls the bus and reads the oldest visible message that is not yet marked. It branches on the event type. The first transaction inserts the run and its `new` step. `bus_msg_id` is the primary key. `event_id` is unique, because hot can send the same event again under a new message id. A redelivery does not enter the pipeline again. This transaction does not move the project's latest bus id.
 
 A published turn then runs `vectorize`, then `memory`, then `finalize`. The audio vector is not a gate. A memory failure leaves the latest bus id where it was, and the memory step retries. A session removal or a retraction runs `delete`, then `finalize`. A revision whose quote changed runs `vectorize`, then `memory`, then `finalize`, and keeps the same `session_id` and `turn_id`. Principal and membership events make the affected records unreachable for that person. Delibero does not keep its own membership list.
 
