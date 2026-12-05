@@ -72,6 +72,35 @@ WITH candidate AS (
             AND {_RANK_SQL.format(column="earlier.step")}
                 < {_RANK_SQL.format(column="s.step")}
       )
+      AND (
+          CAST(:ordered AS boolean) IS NOT TRUE
+          OR (
+              NOT EXISTS (
+                  SELECT 1
+                  FROM delibero.ingest_run AS earlier_run
+                  JOIN delibero.ingest_step AS earlier_step
+                    ON earlier_step.run_id = earlier_run.bus_msg_id
+                  WHERE earlier_run.project_id = r.project_id
+                    AND earlier_run.session_id IS NOT DISTINCT FROM r.session_id
+                    AND earlier_run.bus_msg_id < s.run_id
+                    AND earlier_run.status = 'accepted'
+                    AND earlier_step.status <> 'done'
+              )
+              AND (
+                  s.step <> 'finalize'
+                  OR NOT EXISTS (
+                      SELECT 1
+                      FROM delibero.ingest_run AS older_run
+                      JOIN delibero.ingest_step AS older_step
+                        ON older_step.run_id = older_run.bus_msg_id
+                      WHERE older_run.project_id = r.project_id
+                        AND older_run.bus_msg_id < s.run_id
+                        AND older_run.status = 'accepted'
+                        AND older_step.status <> 'done'
+                  )
+              )
+          )
+      )
     ORDER BY s.run_id, {_RANK_SQL.format(column="s.step")}
     FOR UPDATE OF s SKIP LOCKED
     LIMIT 1
@@ -143,12 +172,15 @@ def accept_message(
     tenant_id: str,
     chunks: ChunkPoints,
     on_accepted: Callable[[], None] | None = None,
+    on_recorded: Callable[[], None] | None = None,
 ) -> IngestRecord | None:
     """Insert one run for a new message, or leave the tables unchanged.
 
     ``on_accepted`` runs only after a new accepted run commits. A redelivery,
-    another tenant, and a rejected payload do not call it. The bus message is
-    left for the bus to retain.
+    another tenant, and a rejected payload do not call it. ``on_recorded`` runs
+    after a run commits, including a rejected run, and after a duplicate
+    ``bus_msg_id`` or ``event_id`` rolls back. A message that stores no run
+    does not call it. The bus message is left for the bus to retain.
     """
     identity = _identity(message, tenant_id)
     if identity is None:
@@ -199,6 +231,8 @@ def accept_message(
                 project_id=identity.project_id,
                 tenant_id=identity.tenant_id,
             )
+            if on_recorded is not None:
+                on_recorded()
             return None
         logger.exception(
             "run failed",
@@ -235,6 +269,8 @@ def accept_message(
             on_accepted()
     else:
         logger.warning("run rejected", error=decision.error or "", **fields)
+    if on_recorded is not None:
+        on_recorded()
     return IngestRecord(bus_msg_id=identity.bus_msg_id, status=decision.status)
 
 
@@ -242,9 +278,12 @@ def claim_next(connection: Connection) -> ClaimedStep | None:
     """Claim the next pending step whose predecessor is done.
 
     The status stays ``pending``. ``attempt_count`` moving from 0 to 1 is what
-    stops a second worker. The allowed statuses have no claimed value.
+    stops a second worker. The allowed statuses have no claimed value. A later
+    run of the same session waits while an earlier accepted run still has a
+    step that is not ``done``. ``finalize`` also waits while any older accepted
+    run in the same project has a step that is not ``done``.
     """
-    return _claim(connection, run_id=None, step=None)
+    return _claim(connection, run_id=None, step=None, ordered=True)
 
 
 def claim_step(connection: Connection, *, run_id: int, step: str) -> ClaimedStep | None:
@@ -252,7 +291,7 @@ def claim_step(connection: Connection, *, run_id: int, step: str) -> ClaimedStep
     if step not in _STEP_RANK:
         logger.debug("step not claimed", bus_msg_id=run_id, step=step)
         return None
-    return _claim(connection, run_id=run_id, step=step)
+    return _claim(connection, run_id=run_id, step=step, ordered=False)
 
 
 def record_step_failure(
@@ -287,11 +326,20 @@ def record_step_failure(
         logger.error("step failed", bus_msg_id=run_id, step=step, error=error)
 
 
-def _claim(connection: Connection, *, run_id: int | None, step: str | None) -> ClaimedStep | None:
+def _claim(
+    connection: Connection,
+    *,
+    run_id: int | None,
+    step: str | None,
+    ordered: bool,
+) -> ClaimedStep | None:
     scope = connection.begin_nested() if connection.in_transaction() else connection.begin()
     try:
         row = (
-            connection.execute(text(_CLAIM), {"run_id": run_id, "step": step})
+            connection.execute(
+                text(_CLAIM),
+                {"run_id": run_id, "step": step, "ordered": ordered},
+            )
             .mappings()
             .one_or_none()
         )
