@@ -2,7 +2,7 @@
 
 One process owns this loop. It never imports hot modules, never queries
 producer tables, and never archives or deletes bus messages. A stored run sets
-``ceho_accepted`` on that queue row so a later read skips it. Messages stay on
+``delibero_accepted`` on that queue row so a later read skips it. Messages stay on
 the bus until retention expires.
 """
 
@@ -38,7 +38,7 @@ WITH candidate AS (
     SELECT msg_id
     FROM {table}
     WHERE vt <= clock_timestamp()
-      AND (message->>'ceho_accepted') IS DISTINCT FROM 'true'
+      AND (message->>'delibero_accepted') IS DISTINCT FROM 'true'
     ORDER BY msg_id
     LIMIT 1
     FOR UPDATE SKIP LOCKED
@@ -52,13 +52,13 @@ RETURNING queued.msg_id, queued.message
 """
 _MARK_SQL = """
 UPDATE {table}
-SET message = message || '{{"ceho_accepted": true}}'::jsonb
+SET message = message || '{{"delibero_accepted": true}}'::jsonb
 WHERE msg_id = :msg_id
 """
 _INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS {index}
 ON {table} (msg_id)
-WHERE (message->>'ceho_accepted') IS DISTINCT FROM 'true'
+WHERE (message->>'delibero_accepted') IS DISTINCT FROM 'true'
 """
 
 
@@ -69,7 +69,7 @@ class BusReader(Protocol):
         """Return one message mapping, or None when the queue has no visible message."""
 
     def mark_recorded(self, bus_msg_id: int) -> None:
-        """Set ``ceho_accepted`` so a later read skips this message."""
+        """Set ``delibero_accepted`` so a later read skips this message."""
 
 
 StepHandler = Callable[[int, str], None]
@@ -114,7 +114,7 @@ def noop_handlers() -> StepHandlers:
 class PgmqBusReader:
     """Read one unaccepted pgmq message and never archive it.
 
-    ``pgmq.read`` cannot skip a missing ``ceho_accepted`` flag, so this reads
+    ``pgmq.read`` cannot skip a missing ``delibero_accepted`` flag, so this reads
     ``pgmq.q_<queue>`` directly. The oldest visible row whose flag is not true
     is hidden for the visibility timeout. ``mark_recorded`` sets the flag and
     leaves the row for retention.
@@ -155,7 +155,7 @@ class PgmqBusReader:
         return message
 
     def mark_recorded(self, bus_msg_id: int) -> None:
-        """Set ``ceho_accepted`` on one queue row without archiving it."""
+        """Set ``delibero_accepted`` on one queue row without archiving it."""
         with self._engine.begin() as connection:
             result = connection.execute(text(self._mark_sql), {"msg_id": bus_msg_id})
         if int(result.rowcount or 0):

@@ -54,7 +54,7 @@ class FakeBus:
         index = 0
         while index < len(self._queue):
             msg = self._queue[index]
-            if msg.get("ceho_accepted") is True:
+            if msg.get("delibero_accepted") is True:
                 index += 1
                 continue
             self._queue.pop(index)
@@ -67,7 +67,7 @@ class FakeBus:
             raise RuntimeError("mark failed")
         for msg in [*self._queue, *self.in_flight]:
             if msg.get("bus_msg_id") == bus_msg_id:
-                msg["ceho_accepted"] = True
+                msg["delibero_accepted"] = True
 
     def expire_visibility_timeout(self) -> None:
         """Simulate visibility timeout expiry making unread/unrecorded messages visible again."""
@@ -182,8 +182,8 @@ def test_recorded_message_stays_on_the_bus_and_the_next_read_skips_it(
             assert [run_id for run_id, step in calls if step == "vectorize"] == [10, 11]
             assert bus.archived == 0
             assert bus.deleted == 0
-            assert bus._queue[0]["ceho_accepted"] is True
-            assert bus.in_flight[-1]["ceho_accepted"] is True
+            assert bus._queue[0]["delibero_accepted"] is True
+            assert bus.in_flight[-1]["delibero_accepted"] is True
     finally:
         engine.dispose()
 
@@ -207,7 +207,7 @@ def test_mark_failure_keeps_the_run_and_retries_the_mark(
                 handlers=handlers,
             )
             assert _run_count(connection) == 1
-            assert bus.in_flight[0].get("ceho_accepted") is not True
+            assert bus.in_flight[0].get("delibero_accepted") is not True
             assert any(record.message == "bus record mark failed" for record in caplog.records)
 
             bus.fail_mark = False
@@ -220,7 +220,7 @@ def test_mark_failure_keeps_the_run_and_retries_the_mark(
                 handlers=handlers,
             )
             assert _run_count(connection) == 1
-            assert bus.in_flight[0]["ceho_accepted"] is True
+            assert bus.in_flight[0]["delibero_accepted"] is True
     finally:
         engine.dispose()
 
@@ -611,7 +611,7 @@ def test_reader_returns_the_oldest_visible_unaccepted_message(
                 ),
                 {
                     "old": '{"event_id":"old"}',
-                    "fresh": '{"event_id":"fresh","ceho_accepted":false}',
+                    "fresh": '{"event_id":"fresh","delibero_accepted":false}',
                     "hidden": '{"event_id":"hidden"}',
                 },
             )
@@ -641,9 +641,9 @@ def test_reader_returns_the_oldest_visible_unaccepted_message(
                         "WHERE schemaname = 'pgmq' AND indexname = 'q_ceho_unaccepted'"
                     )
                 ).scalar_one()
-            assert stored.message["ceho_accepted"] is True
+            assert stored.message["delibero_accepted"] is True
             assert int(stored.read_ct) == 1
-            assert "ceho_accepted" in str(index)
+            assert "delibero_accepted" in str(index)
             second = reader.read_one()
             assert second is not None
             assert second["bus_msg_id"] == 2
