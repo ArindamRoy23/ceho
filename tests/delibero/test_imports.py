@@ -24,6 +24,40 @@ def test_package_source_does_not_import_hot_modules() -> None:
     assert offenders == []
 
 
+def test_utils_does_not_import_pipeline_main_or_config() -> None:
+    forbidden = ("delibero.pipeline", "delibero.main", "delibero.config")
+    offenders: list[str] = []
+    for path in sorted((PACKAGE / "utils").rglob("*.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            module = _imported_module(node)
+            if module is not None and any(
+                module == name or module.startswith(name + ".") for name in forbidden
+            ):
+                line = getattr(node, "lineno", 0)
+                offenders.append(f"{path.relative_to(ROOT)}:{line}:{module}")
+    assert offenders == []
+
+
+def test_worker_does_not_import_step_implementations() -> None:
+    forbidden = (
+        "delibero.pipeline.vectorize",
+        "delibero.pipeline.memory",
+        "delibero.pipeline.finalize",
+    )
+    path = PACKAGE / "pipeline" / "worker.py"
+    tree = ast.parse(path.read_text(), filename=str(path))
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        module = _imported_module(node)
+        if module is not None and any(
+            module == name or module.startswith(name + ".") for name in forbidden
+        ):
+            line = getattr(node, "lineno", 0)
+            offenders.append(f"{path.relative_to(ROOT)}:{line}:{module}")
+    assert offenders == []
+
+
 def test_importing_the_package_does_not_load_hot() -> None:
     completed = subprocess.run(
         [

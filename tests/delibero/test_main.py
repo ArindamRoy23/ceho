@@ -68,7 +68,7 @@ def test_startup_does_not_create_tables_or_listen(
         def __init__(self, *args: object, **kwargs: object) -> None:
             raise AssertionError("startup opened a socket")
 
-    monkeypatch.setattr("delibero.models.Base.metadata.create_all", create_all)
+    monkeypatch.setattr("delibero.pipeline.models.Base.metadata.create_all", create_all)
     monkeypatch.setattr("socket.socket", Socket)
     monkeypatch.setattr("delibero.main.configure", lambda environment: None)
     monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())

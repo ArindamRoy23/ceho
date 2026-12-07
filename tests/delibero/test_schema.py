@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from delibero.db import create_database_engine
 from delibero.main import run
+from delibero.utils.db import create_database_engine
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError

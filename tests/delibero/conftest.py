@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 from alembic.config import Config
-from delibero.db import create_database_engine, postgres_driver_url
+from delibero.utils.db import create_database_engine, postgres_driver_url
 from dotenv import load_dotenv
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url

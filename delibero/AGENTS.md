@@ -8,7 +8,7 @@ The console script is `delibero` (`delibero.main:main`). That entrypoint calls `
 
 ## Schema
 
-Mapped classes in `src/delibero/models.py` are the source of truth. Control-plane tables live in the `delibero` schema. Feature schemas are `delibero_topic`, `delibero_ask`, and `delibero_vote`.
+Mapped classes in `src/delibero/pipeline/models.py` are the source of truth. Control-plane tables live in the `delibero` schema. Feature schemas are `delibero_topic`, `delibero_ask`, and `delibero_vote`.
 
 This package has its own Alembic history at `delibero/alembic`. Versions are recorded in `delibero.alembic_version`. Apply with:
 
