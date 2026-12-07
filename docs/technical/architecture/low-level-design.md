@@ -430,11 +430,14 @@ table is a final-transcript projection, not an event log.
 
 `outbox_events` is in `ceho_core`, so a later transaction can insert domain
 rows and one event together. Each event has an identity, event type, schema
-version, per-session `sequence`, and a JSON payload. Event types are
-`session.created`, `session.ended`, and `transcript.created`.
+version, per-session `sequence`, a non-blank `project_id`, and a JSON payload.
+`project_id` is the session's `channel_id` copied as text when the row is
+inserted. Event types are `session.created`, `session.ended`, and
+`transcript.created`.
 
 `event_id` is for at-least-once dedupe. `sequence` is the per-session order.
-The identity, type, version, sequence, and payload cannot change after insert.
+The identity, type, version, sequence, `project_id`, and payload cannot change
+after insert.
 Publication status, attempt count, and publication timestamps can. Status is
 `pending`, `published`, or `failed`. `published_at` is set only when the status
 is `published`. The hot-server process publishes pending rows through the
@@ -477,7 +480,7 @@ The transcript write is the hot path's atomic durable operation. `finalize_trans
 4. Allocates the next per-session `turn_index` in SQL as `COALESCE(MAX(turn_index), -1) + 1`, starting at 0.
 5. Inserts the final transcript. `start_at` and `end_at` are `session.started_at` plus the candidate's session-timeline milliseconds. Media provenance is all three fields or none, and the media row must belong to this session.
 6. Allocates the next per-session outbox `sequence` with the same SQL expression. `sequence` is not `turn_index`: both event types share `sequence`, and the payload carries `turn_index`.
-7. Inserts one `transcript.created` outbox record at schema version 1 with `publication_status = pending`.
+7. Inserts one `transcript.created` outbox record at schema version 1 with `publication_status = pending`. The row's `project_id` is that session's `channel_id` as text. The channel stays on that column, outside the transcript payload.
 8. Commits.
 
 The transaction does not call an STT provider, write media bytes, or publish to the bus. The session-row lock serializes final commits and guarantees unique index allocation. Blank text, a reversed interval, a blank label, and a partial media trio are rejected before the transaction starts.
@@ -500,7 +503,7 @@ There is no `transcript.updated` event until CEHO persists revisions.
 
 ### Publication
 
-The transaction that creates/ends a session or commits a transcript also inserts an outbox record. It does not call the bus. `publish_pending` runs in the hot-server process. After a session create, session end, or finalize commit, that session's pending rows are pushed immediately when the caller supplies a publisher. A bus failure leaves the row pending. The server lifespan also calls `publish_pending` about once a second for every pending row, including once at startup. `create_app` without an engine does not connect to PostgreSQL.
+The transaction that creates/ends a session or commits a transcript also inserts an outbox record. It does not call the bus. The row stores `project_id`, the session's `channel_id` copied as text at insert. `publish_pending` puts that stored value on the bus message as a top-level `project_id` for `session.created`, `session.ended`, and `transcript.created`. A redelivery sends the stored column. The published field sits beside the payload. `publish_pending` runs in the hot-server process. After a session create, session end, or finalize commit, that session's pending rows are pushed immediately when the caller supplies a publisher. A bus failure leaves the row pending. The server lifespan also calls `publish_pending` about once a second for every pending row, including once at startup. `create_app` without an engine does not connect to PostgreSQL.
 
 `pending` means the row is committed and has not been accepted by the publisher. The claim commits `attempt_count` and `last_attempt_at` while status stays `pending`, sends outside that transaction, then sets `published` and `published_at`. For `pgmq`, the send is `pgmq.send`. The oldest pending `sequence` in a session is eligible only when no smaller sequence is still `pending`. `failed` is a dead letter: an operator's terminal decision not to publish that event. It is never sent and does not block later sequences, so consumers can see a gap in a session's `sequence`. A send or completion failure leaves the row `pending`, skips later sequences for that session on this pass, and continues other sessions. One in-process lock serializes publishers in this process.
 

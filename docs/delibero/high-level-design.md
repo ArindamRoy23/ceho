@@ -161,33 +161,15 @@ A crash before that transaction leaves the run unfinished. The retry overwrites 
 
 ## 7. Memory
 
-Memory is one agent call per chunk, after the text vector is ready. The call returns a session memory and the user memories for that chunk. Both are linked by fields, not by wording. The link is the hot turn identity.
+Memory is one agent call per chunk, after the text vector is ready. The call returns the session memory text and, optionally, one user memory text. The worker links both to the chunk it claimed. That link is the hot turn. The model does not receive or return the session, the turn, the speaker, or the times.
 
-The previous session memory for that session is an input. It is the latest `ready` memory point for that session, ordered by `bus_msg_id`. Tools may browse chunk and memory points. They do not read hot's tables.
+The previous session memory for that session is an input. It is the latest `ready` memory point for that session, ordered by `bus_msg_id`. Tools may browse the quote of a chunk and the text of a memory. They do not read hot's tables and they do not show turn ids.
 
 ```json
-{
-  "session_id": 42,
-  "turn_id": 18,
-  "start_at": "…",
-  "end_at": "…",
-  "session_memory": {
-    "text": "…",
-    "turns": [{ "session_id": 42, "turn_id": 18 }]
-  },
-  "user_memories": [
-    {
-      "speaker_id": 7,
-      "text": "…",
-      "turns": [{ "session_id": 42, "turn_id": 18 }]
-    }
-  ]
-}
+{ "session_memory": "…", "user_memory": "…" }
 ```
 
-A user memory is stored only when its `speaker_id` is a speaker on a turn in this chunk. A speaker that appears only in a turn the tools read is not valid here. The session-memory text may mention that person and carries that person's `session_id` and `turn_id`. It does not create a user memory for them.
-
-The first chunking rule makes the valid set a single speaker, the `session_speaker_id` on the turn. The response may contain one user memory for that speaker, or none. A hot user id is stored only when the speaker is already linked. The agent does not invent a person from a name in the text.
+The session-memory text may mention another person. That mention does not create a user memory. A user memory, when the model returns one, is stored for the speaker of this chunk. A hot user id is stored only when that speaker is already linked. The agent does not invent a person from a name in the text.
 
 Validation runs before any memory point is written. A failure writes nothing for that call and leaves the chunk point in place. The call retries.
 
