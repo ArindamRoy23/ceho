@@ -36,6 +36,7 @@ def _envelope(
     sequence: int,
     tenant_id: int = 1,
     event_type: str = "transcript.created",
+    project_id: str = "1",
 ) -> EventEnvelope:
     return EventEnvelope(
         event_id=event_id,
@@ -43,6 +44,7 @@ def _envelope(
         event_type=event_type,
         tenant_id=tenant_id,
         session_id=session_id,
+        project_id=project_id,
         sequence=sequence,
         occurred_at=OCCURRED_AT,
         payload={"turn_index": sequence, "text": "hello"},
@@ -445,6 +447,99 @@ def test_database_publishes_an_earlier_session_event_before_the_transcript(
     assert messages[1].envelope.event_id == finalized.event_id
 
 
+def test_published_events_carry_the_channel_as_project_id(
+    active_session: ActiveSession,
+) -> None:
+    channel = str(active_session.channel_id)
+    with active_session.connect() as connection:
+        with connection.begin():
+            insert_outbox_event(
+                connection,
+                tenant_id=active_session.tenant_id,
+                session_id=active_session.session_id,
+                event_type="session.created",
+                sequence=0,
+                payload={"channel_id": active_session.channel_id},
+            )
+        finalized = finalize_transcript(connection, _command(active_session))
+        with connection.begin():
+            insert_outbox_event(
+                connection,
+                tenant_id=active_session.tenant_id,
+                session_id=active_session.session_id,
+                event_type="session.ended",
+                sequence=2,
+                payload={"channel_id": active_session.channel_id},
+            )
+        outbox = OutboxEvent.__table__
+        stored = connection.execute(
+            select(outbox.c.event_type, outbox.c.project_id)
+            .where(
+                outbox.c.tenant_id == active_session.tenant_id,
+                outbox.c.session_id == active_session.session_id,
+            )
+            .order_by(outbox.c.sequence)
+        ).all()
+    assert [(str(row.event_type), str(row.project_id)) for row in stored] == [
+        ("session.created", channel),
+        ("transcript.created", channel),
+        ("session.ended", channel),
+    ]
+
+    publisher = PgmqPublisher(active_session.engine, f"project{active_session.session_id}")
+    with active_session.connect() as connection:
+        assert (
+            publish_pending(
+                DatabaseOutboxStore(
+                    connection,
+                    tenant_id=active_session.tenant_id,
+                    session_id=active_session.session_id,
+                ),
+                publisher,
+            )
+            == 3
+        )
+    first = publisher.read(batch=10, visibility_seconds=60)
+    assert [message.envelope.event_type for message in first] == [
+        "session.created",
+        "transcript.created",
+        "session.ended",
+    ]
+    assert {message.envelope.project_id for message in first} == {channel}
+    assert first[1].envelope.event_id == finalized.event_id
+    bodies = _queue_messages(active_session, publisher.queue_name)
+    assert [body["project_id"] for body in bodies] == [channel, channel, channel]
+    assert all(
+        isinstance(body["payload"], dict) and "project_id" not in body["payload"] for body in bodies
+    )
+
+    with active_session.engine.begin() as connection:
+        for message in first:
+            connection.execute(
+                text(
+                    "SELECT pgmq.set_vt(CAST(:queue_name AS text), CAST(:msg_id AS bigint), "
+                    "CAST(:vt AS integer))"
+                ),
+                {
+                    "queue_name": publisher.queue_name,
+                    "msg_id": message.message_id,
+                    "vt": 0,
+                },
+            )
+    again = publisher.read(batch=10, visibility_seconds=60)
+    assert [message.envelope.project_id for message in again] == [channel, channel, channel]
+
+
+def _queue_messages(active_session: ActiveSession, queue_name: str) -> list[dict[str, object]]:
+    with active_session.engine.connect() as connection:
+        rows = connection.execute(
+            text(f"SELECT message FROM pgmq.q_{queue_name} ORDER BY msg_id")
+        ).scalars()
+        bodies = list(rows)
+    assert all(isinstance(body, dict) for body in bodies)
+    return [body for body in bodies if isinstance(body, dict)]
+
+
 def test_database_publishes_past_a_failed_earlier_event(
     active_session: ActiveSession,
 ) -> None:
@@ -551,13 +646,16 @@ def test_invalid_outbox_payload_is_logged(
             event_id = connection.execute(
                 text(
                     "INSERT INTO ceho_core.outbox_events "
-                    "(tenant_id, session_id, event_type, schema_version, sequence, payload) "
-                    "VALUES (:tenant_id, :session_id, 'transcript.created', 1, 0, '[]'::jsonb) "
+                    "(tenant_id, session_id, project_id, event_type, schema_version, sequence, "
+                    "payload) "
+                    "VALUES (:tenant_id, :session_id, :project_id, 'transcript.created', 1, 0, "
+                    "'[]'::jsonb) "
                     "RETURNING event_id"
                 ),
                 {
                     "tenant_id": active_session.tenant_id,
                     "session_id": active_session.session_id,
+                    "project_id": str(active_session.channel_id),
                 },
             ).scalar_one()
         with pytest.raises(OutboxPublishError, match="not an object"):
