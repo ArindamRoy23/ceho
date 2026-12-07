@@ -40,6 +40,7 @@ class Settings:
     prompt_version: str
     tenant_id: str
     bus_url: str = field(repr=False)
+    qdrant_url: str
     llm_model_id: str
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS
 
@@ -60,6 +61,7 @@ class Settings:
             prompt_version=_required(source, "DELIBERO_PROMPT_VERSION"),
             tenant_id=_required(source, "DELIBERO_TENANT_ID"),
             bus_url=_required(source, "DELIBERO_BUS_URL"),
+            qdrant_url=_qdrant_url(source),
             llm_model_id=_required(source, "DELIBERO_LLM_MODEL"),
             poll_interval_seconds=_poll_interval(source),
         )
@@ -96,6 +98,14 @@ def _poll_interval(environment: Mapping[str, str]) -> float:
     if not math.isfinite(parsed) or parsed <= 0:
         raise ConfigurationError("DELIBERO_POLL_INTERVAL_SECONDS must be a positive number")
     return parsed
+
+
+def _qdrant_url(environment: Mapping[str, str]) -> str:
+    value = _required(environment, "DELIBERO_QDRANT_URL")
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ConfigurationError("DELIBERO_QDRANT_URL must be an absolute http URL")
+    return value.rstrip("/")
 
 
 def _database_url(environment: Mapping[str, str]) -> str:

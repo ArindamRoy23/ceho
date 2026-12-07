@@ -20,6 +20,7 @@ def test_settings_read_only_the_delibero_database_url() -> None:
     assert settings.prompt_version == "prompt-1"
     assert settings.tenant_id == "tenant-1"
     assert settings.bus_url == "pgmq://ceho"
+    assert settings.qdrant_url == "http://qdrant:6333"
     assert settings.llm_model_id == "openrouter/anthropic/claude-3.5-sonnet"
     assert settings.poll_interval_seconds == DEFAULT_POLL_INTERVAL_SECONDS
     assert not hasattr(settings, "producer_database_url")
@@ -31,6 +32,7 @@ def test_settings_read_only_the_delibero_database_url() -> None:
         "prompt_version",
         "tenant_id",
         "bus_url",
+        "qdrant_url",
         "llm_model_id",
         "poll_interval_seconds",
     }
@@ -40,6 +42,28 @@ def test_settings_read_only_the_delibero_database_url() -> None:
 def test_missing_database_url_names_the_setting(value: str) -> None:
     with pytest.raises(ConfigurationError, match="DELIBERO_DATABASE_URL must be configured"):
         Settings.from_environment({"DELIBERO_DATABASE_URL": value})
+
+
+def test_qdrant_url_must_be_absolute_http() -> None:
+    with pytest.raises(
+        ConfigurationError,
+        match="DELIBERO_QDRANT_URL must be an absolute http URL",
+    ):
+        Settings.from_environment(_environment(DELIBERO_QDRANT_URL="qdrant:6333"))
+
+
+def test_qdrant_url_accepts_https() -> None:
+    settings = Settings.from_environment(
+        _environment(DELIBERO_QDRANT_URL="https://qdrant.example/")
+    )
+
+    assert settings.qdrant_url == "https://qdrant.example"
+
+
+def test_qdrant_url_drops_a_trailing_slash() -> None:
+    settings = Settings.from_environment(_environment(DELIBERO_QDRANT_URL="http://qdrant:6333/"))
+
+    assert settings.qdrant_url == "http://qdrant:6333"
 
 
 def test_sqlalchemy_postgresql_url_is_accepted() -> None:
@@ -65,6 +89,7 @@ def test_database_url_must_be_a_postgresql_uri() -> None:
         ("DELIBERO_PROMPT_VERSION", "DELIBERO_PROMPT_VERSION must be configured"),
         ("DELIBERO_TENANT_ID", "DELIBERO_TENANT_ID must be configured"),
         ("DELIBERO_BUS_URL", "DELIBERO_BUS_URL must be configured"),
+        ("DELIBERO_QDRANT_URL", "DELIBERO_QDRANT_URL must be configured"),
         ("DELIBERO_LLM_MODEL", "DELIBERO_LLM_MODEL must be configured"),
     ],
 )
@@ -116,6 +141,7 @@ def _environment(**overrides: str) -> dict[str, str]:
         "DELIBERO_PROMPT_VERSION": "prompt-1",
         "DELIBERO_TENANT_ID": "tenant-1",
         "DELIBERO_BUS_URL": "pgmq://ceho",
+        "DELIBERO_QDRANT_URL": "http://qdrant:6333",
         "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
     }
     values.update(overrides)

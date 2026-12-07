@@ -16,6 +16,7 @@ from delibero.main import run
 from delibero.worker import (
     PgmqBusReader,
     StepHandlers,
+    StepWaiting,
     mark_step_done,
     reset_stale_claims,
     run_iteration,
@@ -60,6 +61,12 @@ class FakeBus:
             self._queue.pop(index)
             self.in_flight.append(msg)
             return msg
+        return None
+
+    def fetch(self, bus_msg_id: int) -> Mapping[str, object] | None:
+        for msg in [*self._queue, *self.in_flight]:
+            if msg.get("bus_msg_id") == bus_msg_id:
+                return msg
         return None
 
     def mark_recorded(self, bus_msg_id: int) -> None:
@@ -576,6 +583,7 @@ def test_entrypoint_stays_in_loop_until_stopped_and_exits_zero(
         "DELIBERO_PROMPT_VERSION": "prompt-1",
         "DELIBERO_TENANT_ID": _TENANT,
         "DELIBERO_BUS_URL": "pgmq://ceho",
+        "DELIBERO_QDRANT_URL": "http://qdrant:6333",
         "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
         "DELIBERO_POLL_INTERVAL_SECONDS": "0.01",
     }
@@ -671,6 +679,31 @@ def test_mark_step_done_leaves_metadata_and_latest_unchanged(migrated_database: 
             assert _steps(connection, 10)["vectorize"][0] == "done"
             assert _metadata(connection, 10, "vectorize") == {}
             assert _latest(connection, _PROJECT) is None
+    finally:
+        engine.dispose()
+
+
+def test_waiting_handler_leaves_the_step_pending(migrated_database: str) -> None:
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            bus = FakeBus([_message()])
+            calls = 0
+
+            def wait(run_id: int, step: str) -> None:
+                nonlocal calls
+                calls += 1
+                raise StepWaiting()
+
+            run_iteration(
+                connection,
+                bus=bus,
+                tenant_id=_TENANT,
+                chunks=_NoChunks(),
+                handlers=StepHandlers(vectorize=wait, memory=wait, delete=wait, finalize=wait),
+            )
+            assert calls == 1
+            assert _steps(connection, 10)["vectorize"] == ("pending", 0, None)
     finally:
         engine.dispose()
 

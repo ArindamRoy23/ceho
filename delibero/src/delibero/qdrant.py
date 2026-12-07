@@ -23,8 +23,13 @@ MEMORY_TEXT_FIELD = "text"
 class QdrantResponse(Protocol):
     """The acknowledgement the transport returns."""
 
-    status_code: int
-    acknowledged: bool
+    @property
+    def status_code(self) -> int:
+        """HTTP status. Read-only so a frozen response can satisfy this."""
+
+    @property
+    def acknowledged(self) -> bool:
+        """Whether Qdrant accepted the write."""
 
 
 class QdrantTransport(Protocol):

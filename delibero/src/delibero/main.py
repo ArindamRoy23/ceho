@@ -14,13 +14,12 @@ from dotenv import load_dotenv
 from ceho.logging import configure, get_logger
 from delibero.config import INVALID_LOG_LEVEL, ConfigurationError, Settings, log_level
 from delibero.db import create_database_engine, database_reachable
+from delibero.handlers import build_pipeline
 from delibero.ingest import ChunkPoints
 from delibero.worker import (
     BusReader,
-    NoChunks,
     PgmqBusReader,
     StepHandlers,
-    noop_handlers,
     reset_stale_claims,
     run_iteration,
 )
@@ -77,8 +76,9 @@ def run(
         else:
             reader = bus
 
-        chunk_port: ChunkPoints = chunks if chunks is not None else NoChunks()
-        step_handlers: StepHandlers = handlers if handlers is not None else noop_handlers()
+        pipeline = build_pipeline(settings, reader, engine)
+        chunk_port: ChunkPoints = chunks if chunks is not None else pipeline.chunks
+        step_handlers: StepHandlers = handlers if handlers is not None else pipeline.handlers
 
         logger.info("process ready", tenant_id=settings.tenant_id)
 

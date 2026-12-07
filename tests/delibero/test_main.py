@@ -20,6 +20,7 @@ _READY = {
     "DELIBERO_PROMPT_VERSION": "prompt-1",
     "DELIBERO_TENANT_ID": "tenant-1",
     "DELIBERO_BUS_URL": "pgmq://ceho",
+    "DELIBERO_QDRANT_URL": "http://qdrant:6333",
     "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
 }
 
@@ -138,6 +139,7 @@ def test_unreachable_database_exits_without_logging_the_password(
             "DELIBERO_PROMPT_VERSION": "prompt-1",
             "DELIBERO_TENANT_ID": "tenant-1",
             "DELIBERO_BUS_URL": "postgresql://bus:bus-secret@127.0.0.1:1/bus",
+            "DELIBERO_QDRANT_URL": "http://qdrant:6333",
             "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
         }
     )
@@ -206,6 +208,10 @@ def test_missing_worker_setting_exits_before_loop(
 
 class _EmptyBus:
     def read_one(self) -> None:
+        return None
+
+    def fetch(self, bus_msg_id: int) -> None:
+        """No stored message exists in this double."""
         return None
 
     def mark_recorded(self, bus_msg_id: int) -> None:

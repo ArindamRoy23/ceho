@@ -55,6 +55,11 @@ UPDATE {table}
 SET message = message || '{{"delibero_accepted": true}}'::jsonb
 WHERE msg_id = :msg_id
 """
+_FETCH_SQL = """
+SELECT msg_id, message
+FROM {table}
+WHERE msg_id = :msg_id
+"""
 _INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS {index}
 ON {table} (msg_id)
@@ -67,6 +72,9 @@ class BusReader(Protocol):
 
     def read_one(self) -> Mapping[str, object] | None:
         """Return one message mapping, or None when the queue has no visible message."""
+
+    def fetch(self, bus_msg_id: int) -> Mapping[str, object] | None:
+        """Return one stored message, including a row already marked accepted."""
 
     def mark_recorded(self, bus_msg_id: int) -> None:
         """Set ``delibero_accepted`` so a later read skips this message."""
@@ -95,20 +103,8 @@ class StepHandlers:
         return mapping[step]
 
 
-class NoChunks:
-    """Fallback chunk reader before the real point store is wired."""
-
-    def quote_for_turn(self, *, session_id: str, turn_id: str) -> str | None:
-        return None
-
-
-def noop_handlers() -> StepHandlers:
-    """Return placeholder handlers until the step handlers are registered."""
-
-    def _noop(run_id: int, step: str) -> None:
-        logger.debug("step handler noop", bus_msg_id=run_id, step=step)
-
-    return StepHandlers(vectorize=_noop, memory=_noop, delete=_noop, finalize=_noop)
+class StepWaiting(Exception):
+    """The step stays pending so a later poll can claim it."""
 
 
 class PgmqBusReader:
@@ -134,6 +130,7 @@ class PgmqBusReader:
         self._vt = visibility_timeout_seconds
         self._engine: Engine = create_database_engine(engine_url)
         self._read_sql = _READ_SQL.format(table=table)
+        self._fetch_sql = _FETCH_SQL.format(table=table)
         self._mark_sql = _MARK_SQL.format(table=table)
         self._index_sql = _INDEX_SQL.format(table=table, index=f"q_{queue_name}_unaccepted")
         self._indexed = False
@@ -152,6 +149,23 @@ class PgmqBusReader:
             return {"bus_msg_id": int(row["msg_id"]), "payload": None}
         message = dict(raw)
         message["bus_msg_id"] = int(row["msg_id"])
+        return message
+
+    def fetch(self, bus_msg_id: int) -> Mapping[str, object] | None:
+        """Return one stored message, including a row already marked accepted."""
+        with self._engine.begin() as connection:
+            row = (
+                connection.execute(text(self._fetch_sql), {"msg_id": bus_msg_id}).mappings().first()
+            )
+        if row is None:
+            logger.debug("bus message missing", bus_msg_id=bus_msg_id)
+            return None
+        raw = row["message"]
+        if not isinstance(raw, Mapping):
+            return {"bus_msg_id": int(row["msg_id"]), "payload": None}
+        message = dict(raw)
+        message["bus_msg_id"] = int(row["msg_id"])
+        logger.debug("bus message fetched", bus_msg_id=bus_msg_id)
         return message
 
     def mark_recorded(self, bus_msg_id: int) -> None:
@@ -195,6 +209,27 @@ def reset_stale_claims(connection: Connection) -> int:
     else:
         logger.debug("stale claims checked", count=0)
     return count
+
+
+def release_claim(connection: Connection, *, run_id: int, step: str) -> None:
+    """Put a pending step's ``attempt_count`` back to 0 so a later poll can claim it."""
+    scope = connection.begin_nested() if connection.in_transaction() else connection.begin()
+    try:
+        connection.execute(
+            text(
+                "UPDATE delibero.ingest_step "
+                "SET attempt_count = 0 "
+                "WHERE run_id = :run_id AND step = :step AND status = 'pending'"
+            ),
+            {"run_id": run_id, "step": step},
+        )
+    except Exception:
+        scope.rollback()
+        logger.exception("step claim release failed", bus_msg_id=run_id, step=step)
+        raise
+    else:
+        scope.commit()
+    logger.debug("step claim released", bus_msg_id=run_id, step=step)
 
 
 def mark_step_done(connection: Connection, *, run_id: int, step: str) -> None:
@@ -251,8 +286,10 @@ def run_iteration(
         wave = _claim_wave(connection, stop_event)
         if not wave:
             break
+        finished = _dispatch_wave(connection, wave, handlers, tenant_id)
+        if finished == 0:
+            break
         did_work = True
-        _dispatch_wave(connection, wave, handlers, tenant_id)
 
     return did_work
 
@@ -328,17 +365,21 @@ def _dispatch_wave(
     wave: list[ClaimedStep],
     handlers: StepHandlers,
     tenant_id: str,
-) -> None:
-    """Run one claimed step on this connection, or one thread per session."""
+) -> int:
+    """Run one claimed step on this connection, or one thread per session.
+
+    Returns how many steps finished. Zero means every step is waiting.
+    """
     if len(wave) == 1:
-        _run_claimed(connection, wave[0], handlers, tenant_id)
-        return
+        waiting = _run_claimed(connection, wave[0], handlers, tenant_id)
+        return 0 if waiting else 1
+    outcomes: list[bool] = []
     failures: list[BaseException] = []
 
     def run(claimed: ClaimedStep) -> None:
         try:
             with connection.engine.connect() as local:
-                _run_claimed(local, claimed, handlers, tenant_id)
+                outcomes.append(_run_claimed(local, claimed, handlers, tenant_id))
         except Exception as error:
             failures.append(error)
 
@@ -349,6 +390,7 @@ def _dispatch_wave(
         thread.join()
     if failures:
         raise failures[0]
+    return sum(1 for step_waiting in outcomes if not step_waiting)
 
 
 def _run_claimed(
@@ -356,11 +398,20 @@ def _run_claimed(
     claimed: ClaimedStep,
     handlers: StepHandlers,
     tenant_id: str,
-) -> None:
-    """Run one claimed step and mark it done, or record the handler failure."""
+) -> bool:
+    """Run one claimed step. Return True when it stays pending for a later poll."""
     try:
         handler = handlers.for_step(claimed.step)
         handler(claimed.run_id, claimed.step)
+    except StepWaiting:
+        release_claim(connection, run_id=claimed.run_id, step=claimed.step)
+        logger.debug(
+            "step waiting",
+            bus_msg_id=claimed.run_id,
+            step=claimed.step,
+            tenant_id=tenant_id,
+        )
+        return True
     except Exception as error:
         reason = str(error).strip() or type(error).__name__
         record_step_failure(
@@ -376,7 +427,7 @@ def _run_claimed(
             tenant_id=tenant_id,
             error=reason,
         )
-        return
+        return False
     mark_step_done(connection, run_id=claimed.run_id, step=claimed.step)
     logger.info(
         "step done",
@@ -384,6 +435,7 @@ def _run_claimed(
         step=claimed.step,
         tenant_id=tenant_id,
     )
+    return False
 
 
 def _parse_bus_url(bus_url: str, database_url: str) -> tuple[str, str]:
