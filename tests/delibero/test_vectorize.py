@@ -367,9 +367,9 @@ def test_batch_embeds_two_sessions_in_one_call(migrated_database: str) -> None:
         tenant_id="tenant-2",
         project_id="project-2",
         session_id="session-2",
-        turn_id="4",
+        turn_index=4,
         text="another turn",
-        speaker="9",
+        session_speaker_id=9,
     )
     try:
         with engine.connect() as connection:
@@ -680,10 +680,10 @@ def test_payload_identity_must_match_the_run(
     "overrides",
     [
         {"text": "   "},
-        {"speaker": "  "},
-        {"turn_id": ""},
+        {"session_speaker_id": "  "},
+        {"turn_index": ""},
         {"session_id": ""},
-        {"start": "2026-10-31T09:00:02Z", "end": "2026-10-31T09:00:01Z"},
+        {"start_at": "2026-10-31T09:00:02Z", "end_at": "2026-10-31T09:00:01Z"},
     ],
 )
 def test_invalid_turn_writes_no_point(migrated_database: str, overrides: dict[str, object]) -> None:
@@ -799,11 +799,11 @@ class _NoChunks:
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
-        "speaker": "7",
+        "turn_index": 18,
+        "session_speaker_id": 7,
         "text": _QUOTE,
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,

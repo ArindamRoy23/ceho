@@ -35,7 +35,7 @@ class MemoryPoint:
 
 @dataclass(frozen=True)
 class ChunkContext:
-    """The immutable chunk identity against which the response is validated."""
+    """The chunk a memory is stored on. The model does not choose these fields."""
 
     point_id: str
     event_id: str

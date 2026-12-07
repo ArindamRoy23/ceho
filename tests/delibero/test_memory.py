@@ -55,41 +55,13 @@ _PROMPT = "memory-v1"
 
 def _valid_response(
     *,
-    session_id: str = _SESSION,
-    turn_id: str = "18",
-    start_at: str = "2026-10-31T09:00:00Z",
-    end_at: str = "2026-10-31T09:00:01Z",
     session_text: str = "Speaker 7 proposed shipping the pilot next week.",
-    session_turns: list[dict[str, object]] | None = None,
-    user_memories: list[dict[str, object]] | None = None,
-    extra_session: dict[str, object] | None = None,
+    user_memory: str | None = "Speaker 7 wants to ship the pilot next week.",
     extra_root: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    turns = (
-        [{"session_id": session_id, "turn_id": turn_id}] if session_turns is None else session_turns
-    )
-    users = (
-        [
-            {
-                "speaker_id": "7",
-                "text": "Speaker 7 wants to ship the pilot next week.",
-                "turns": [{"session_id": session_id, "turn_id": turn_id}],
-            }
-        ]
-        if user_memories is None
-        else user_memories
-    )
-    session_memory: dict[str, object] = {"text": session_text, "turns": turns}
-    if extra_session:
-        session_memory.update(extra_session)
-    response: dict[str, object] = {
-        "session_id": session_id,
-        "turn_id": turn_id,
-        "start_at": start_at,
-        "end_at": end_at,
-        "session_memory": session_memory,
-        "user_memories": users,
-    }
+    response: dict[str, object] = {"session_memory": session_text}
+    if user_memory is not None:
+        response["user_memory"] = user_memory
     if extra_root:
         response.update(extra_root)
     return response
@@ -379,6 +351,9 @@ def test_unlinked_speaker_writes_session_and_user_memory(migrated_database: str)
             user_pt = memories.points[user_id]
             assert session_pt.payload["kind"] == "session"
             assert user_pt.payload["kind"] == "user"
+            assert session_pt.payload["session_id"] == _SESSION
+            assert session_pt.payload["turns"] == [{"session_id": _SESSION, "turn_id": "0"}]
+            assert user_pt.payload["turns"] == [{"session_id": _SESSION, "turn_id": "0"}]
             assert session_pt.payload["ready"] is False
             assert user_pt.payload["ready"] is False
             assert session_pt.payload["chunk_id"] == chunk_point_id("evt-1")
@@ -416,7 +391,7 @@ def test_empty_user_memories_writes_only_session_point(migrated_database: str) -
     engine = create_database_engine(migrated_database)
     chunks = MemoryChunkStore()
     memories = InMemoryMemoryStore()
-    response = _valid_response(user_memories=[])
+    response = _valid_response(user_memory=None)
     try:
         with engine.connect() as connection:
             msg = _message()
@@ -501,10 +476,10 @@ def test_previous_session_memory_uses_latest_ready_point_for_session(
         ready=True,
     )
 
-    caller = FixedCaller(_valid_response(turn_id="20"))
+    caller = FixedCaller(_valid_response())
     try:
         with engine.connect() as connection:
-            msg = _message(bus_msg_id=10, event_id="evt-2", turn_id="20", turn_index=2)
+            msg = _message(bus_msg_id=10, event_id="evt-2", turn_index=2)
             _accept_and_vectorize(connection, msg, chunks)
             outcome = write_memory(
                 connection,
@@ -529,17 +504,17 @@ def test_session_turn_waits_for_earlier_ready_memory_while_other_session_runs(
     engine = create_database_engine(migrated_database)
     chunks = MemoryChunkStore()
     memories = InMemoryMemoryStore()
-    caller_a = FixedCaller(_valid_response(turn_id="19"))
-    caller_b = FixedCaller(_valid_response(session_id="session-b", turn_id="1"))
+    caller_a = FixedCaller(_valid_response())
+    caller_b = FixedCaller(_valid_response())
     try:
         with engine.connect() as connection:
             # Session A turn 0 is written with ready=False (not finalized yet)
-            msg_a0 = _message(bus_msg_id=10, event_id="evt-a0", turn_id="18", turn_index=0)
+            msg_a0 = _message(bus_msg_id=10, event_id="evt-a0", turn_index=0)
             _accept_and_vectorize(connection, msg_a0, chunks)
             write_memory(
                 connection,
                 msg_a0,
-                caller=FixedCaller(_valid_response(turn_id="18")),
+                caller=FixedCaller(_valid_response()),
                 embedder=FixedEmbedder(),
                 chunks=chunks,
                 memories=memories,
@@ -548,7 +523,7 @@ def test_session_turn_waits_for_earlier_ready_memory_while_other_session_runs(
             )
 
             # Session A turn 1 must wait because turn 0 memory is ready=False
-            msg_a1 = _message(bus_msg_id=11, event_id="evt-a1", turn_id="19", turn_index=1)
+            msg_a1 = _message(bus_msg_id=11, event_id="evt-a1", turn_index=1)
             _accept_and_vectorize(connection, msg_a1, chunks)
             outcome_a1 = write_memory(
                 connection,
@@ -569,7 +544,6 @@ def test_session_turn_waits_for_earlier_ready_memory_while_other_session_runs(
                 bus_msg_id=12,
                 event_id="evt-b0",
                 session_id="session-b",
-                turn_id="1",
                 turn_index=0,
             )
             _accept_and_vectorize(connection, msg_b0, chunks)
@@ -612,10 +586,10 @@ def test_producer_sequence_and_gap_hold_later_turn(migrated_database: str) -> No
     memories.points["m0"] = _ready_memory_point(
         event_id="evt-0", bus_msg_id=5, turn_index=0, text="zero", ready=True
     )
-    caller2 = FixedCaller(_valid_response(turn_id="20"))
+    caller2 = FixedCaller(_valid_response())
     try:
         with engine.connect() as connection:
-            msg2 = _message(bus_msg_id=10, event_id="evt-2", turn_id="20", turn_index=2)
+            msg2 = _message(bus_msg_id=10, event_id="evt-2", turn_index=2)
             _accept_and_vectorize(connection, msg2, chunks)
             outcome2 = write_memory(
                 connection,
@@ -631,12 +605,12 @@ def test_producer_sequence_and_gap_hold_later_turn(migrated_database: str) -> No
             assert caller2.requests == []
 
             # Now turn 1 arrives with higher bus_msg_id (11), finishes, and becomes ready
-            msg1 = _message(bus_msg_id=11, event_id="evt-1", turn_id="19", turn_index=1)
+            msg1 = _message(bus_msg_id=11, event_id="evt-1", turn_index=1)
             _accept_and_vectorize(connection, msg1, chunks)
             outcome1 = write_memory(
                 connection,
                 msg1,
-                caller=FixedCaller(_valid_response(turn_id="19")),
+                caller=FixedCaller(_valid_response()),
                 embedder=FixedEmbedder(),
                 chunks=chunks,
                 memories=memories,
@@ -753,10 +727,10 @@ def test_tool_browse_filters_to_ready_points_of_tenant_and_project(
         ready=True,
     )
 
-    caller = FixedCaller(_valid_response(turn_id="19"), browse_on_call=True)
+    caller = FixedCaller(_valid_response(), browse_on_call=True)
     try:
         with engine.connect() as connection:
-            msg = _message(bus_msg_id=10, event_id="evt-1", turn_id="19", turn_index=1)
+            msg = _message(bus_msg_id=10, event_id="evt-1", turn_index=1)
             _accept_and_vectorize(connection, msg, chunks)
             outcome = write_memory(
                 connection,
@@ -823,92 +797,34 @@ def test_model_failure_writes_nothing_and_leaves_chunk(
 @pytest.mark.parametrize(
     ("response", "linked_user"),
     [
-        # Missing / empty session_memory or empty turns
         ({k: v for k, v in _valid_response().items() if k != "session_memory"}, None),
         (_valid_response(session_text=""), None),
         (_valid_response(session_text="   "), None),
-        (_valid_response(session_turns=[]), None),
-        # Wrong turn / extra turn / other session
-        (_valid_response(session_turns=[{"session_id": _SESSION, "turn_id": "99"}]), None),
+        (
+            {
+                "session_memory": {
+                    "text": "Ship the pilot.",
+                    "turns": [{"session_id": _SESSION, "turn_id": "0"}],
+                }
+            },
+            None,
+        ),
+        (_valid_response(extra_root={"session_id": _SESSION, "turn_id": "0"}), None),
+        (_valid_response(user_memory=""), None),
         (
             _valid_response(
-                session_turns=[
-                    {"session_id": _SESSION, "turn_id": "18"},
-                    {"session_id": _SESSION, "turn_id": "19"},
-                ]
+                extra_root={
+                    "user_memory": [
+                        "Speaker 7 wants to ship the pilot next week.",
+                        "A second memory.",
+                    ]
+                }
             ),
             None,
         ),
-        (_valid_response(session_turns=[{"session_id": "session-2", "turn_id": "18"}]), None),
-        # Mismatched header fields
-        (_valid_response(session_id="session-2"), None),
-        (_valid_response(turn_id="99"), None),
-        (_valid_response(start_at="2026-10-31T08:00:00Z"), None),
-        (_valid_response(end_at="2026-10-31T09:59:00Z"), None),
-        # Wrong speaker (e.g., speaker from tool output or mentioned person)
-        (
-            _valid_response(
-                user_memories=[
-                    {
-                        "speaker_id": "8",
-                        "text": "Speaker 8 prefers Tuesday.",
-                        "turns": [{"session_id": _SESSION, "turn_id": "18"}],
-                    }
-                ]
-            ),
-            None,
-        ),
-        # Two user memories (same speaker or different speakers)
-        (
-            _valid_response(
-                user_memories=[
-                    {
-                        "speaker_id": "7",
-                        "text": "First memory.",
-                        "turns": [{"session_id": _SESSION, "turn_id": "18"}],
-                    },
-                    {
-                        "speaker_id": "7",
-                        "text": "Second memory.",
-                        "turns": [{"session_id": _SESSION, "turn_id": "18"}],
-                    },
-                ]
-            ),
-            None,
-        ),
-        # hot_user_id returned for unlinked speaker
-        (
-            _valid_response(
-                user_memories=[
-                    {
-                        "speaker_id": "7",
-                        "hot_user_id": "99",
-                        "text": "Speaker 7 wants to ship.",
-                        "turns": [{"session_id": _SESSION, "turn_id": "18"}],
-                    }
-                ]
-            ),
-            None,
-        ),
-        # Contradictory hot_user_id for linked speaker 99
-        (
-            _valid_response(
-                user_memories=[
-                    {
-                        "speaker_id": "7",
-                        "hot_user_id": "100",
-                        "text": "Speaker 7 wants to ship.",
-                        "turns": [{"session_id": _SESSION, "turn_id": "18"}],
-                    }
-                ]
-            ),
-            "99",
-        ),
-        # Invalid kind, audio vector, citation object, unknown stand-in
-        (_valid_response(extra_session={"kind": "topic"}), None),
         (_valid_response(extra_root={"audio": [0.1, 0.2]}), None),
-        (_valid_response(extra_session={"citations": [{"kind": "transcript"}]}), None),
         (_valid_response(extra_root={"unknown_field": "stand-in"}), None),
+        (_valid_response(extra_root={"hot_user_id": "100"}), "99"),
     ],
 )
 def test_invalid_response_writes_zero_points(
@@ -950,7 +866,7 @@ def test_session_memory_mentioning_other_person_without_user_memory_passes(
     memories = InMemoryMemoryStore()
     response = _valid_response(
         session_text="Speaker 7 said Dana will review the pilot.",
-        user_memories=[],
+        user_memory=None,
     )
     try:
         with engine.connect() as connection:
@@ -1079,7 +995,7 @@ def test_logs_carry_ids_and_omit_memory_text_and_secrets(
     fields = done_logs[-1].ceho_fields  # type: ignore[attr-defined]
     assert fields["event_id"] == "evt-1"
     assert fields["session_id"] == _SESSION
-    assert fields["turn_id"] == "18"
+    assert fields["turn_id"] == "0"
     assert fields["speaker_id"] == "7"
     assert secret_text not in caplog.text
     assert _QUOTE not in caplog.text
@@ -1090,6 +1006,27 @@ def test_validation_error_raises_on_invalid_input() -> None:
         validate_memory_response(_chunk_context(), {"session_memory": None})
 
 
+def test_text_response_is_linked_to_the_chunk() -> None:
+    chunk = _chunk_context(hot_user_id="99")
+    validated = validate_memory_response(
+        chunk,
+        {"session_memory": "Ship the pilot.", "user_memory": "Wants to ship the pilot."},
+    )
+    assert validated.session_text == "Ship the pilot."
+    assert validated.user_memory is not None
+    assert validated.user_memory.speaker_id == chunk.speaker_id
+    assert validated.user_memory.hot_user_id == "99"
+    assert validated.user_memory.text == "Wants to ship the pilot."
+
+
+def test_response_that_names_a_turn_is_rejected() -> None:
+    with pytest.raises(MemoryValidationError, match="disallowed"):
+        validate_memory_response(
+            _chunk_context(),
+            {"session_memory": "Ship the pilot.", "turn_id": "0"},
+        )
+
+
 def _chunk_context(*, hot_user_id: str | None = None) -> ChunkContext:
     return ChunkContext(
         point_id=chunk_point_id("evt-1"),
@@ -1098,7 +1035,7 @@ def _chunk_context(*, hot_user_id: str | None = None) -> ChunkContext:
         tenant_id=_TENANT,
         project_id=_PROJECT,
         session_id=_SESSION,
-        turn_id="18",
+        turn_id="0",
         turn_index=0,
         speaker_id="7",
         hot_user_id=hot_user_id,
@@ -1172,12 +1109,11 @@ class _NoChunks:
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
         "turn_index": 0,
-        "speaker": "7",
+        "session_speaker_id": 7,
         "text": _QUOTE,
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,

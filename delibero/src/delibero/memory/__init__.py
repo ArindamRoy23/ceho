@@ -6,7 +6,7 @@ lives in its own module:
 - ``types``: domain dataclasses, errors, protocols, and deterministic IDs
 - ``browser``: tenant/project/readiness-scoped Qdrant browsing and ordering
 - ``agent``: Pydantic AI + ``LiteLLMModel`` memory caller
-- ``validation``: pure model-response validation against chunk identity
+- ``validation``: pure check that the model returned memory text only
 - ``points``: chunk context extraction and memory-point construction
 - ``repository``: SQLAlchemy run/step persistence
 - ``pipeline``: ``write_memory`` orchestration

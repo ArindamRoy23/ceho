@@ -48,17 +48,17 @@ Hot remains the owner of accounts, membership, sessions, and media bytes.
 
 ## 3. The commit
 
-The ingest unit is one published turn. Hot emits it as `transcript.created`. The event id is the bus id. Delibero dedupes on it. The durable turn identity is the pair the event already carries: `session_id` and `turn_id` (`turn_index` on the payload).
+The ingest unit is one published turn. Hot emits it as `transcript.created`. The event id is the bus id. Delibero dedupes on it. The durable turn identity is the pair the event already carries: `session_id` and `turn_index`.
 
-The payload carries the turn text, the session speaker, the start and end, and an optional media pointer (`media_object_id` and the start and end offsets). The audio bytes stay in hot's object storage. A commit with no media pointer is still a valid text commit.
+The payload carries `turn_index`, `session_speaker_id`, `text`, `start_at`, `end_at`, and an optional media pointer (`media_object_id` and the start and end offsets). The chunk records `turn_index` as `turn_id`. The audio bytes stay in hot's object storage. A commit with no media pointer is still a valid text commit.
 
-A repeated delivery of the same event id changes nothing. The bus keeps the message after the listener reads it, and clears it on its own retention. Citations do not point at that message. The bus assigns an increasing message id for the whole queue. That id is not a hot turn id.
+A repeated delivery of the same event id changes nothing. Once the run is stored, that bus message is marked so a later poll skips it. The bus keeps the message until its own retention clears it. Citations do not point at that message. The bus assigns an increasing message id for the whole queue. That id is not a hot turn id.
 
 ## 4. Processor pipeline
 
 Delibero has two parts. The processor pipeline accepts events and finishes the records features are allowed to read. The features are Ask, topic reports, and an experimental vote. A feature does not read a turn the pipeline has not finished.
 
-One process polls the bus, claims a message, and branches on the event type. The first transaction inserts the run and its `new` step. `bus_msg_id` is the primary key. `event_id` is unique, because hot can send the same event again under a new message id. A redelivery does not enter the pipeline again. This transaction does not move the project's latest bus id.
+One process polls the bus and reads the oldest visible message that is not yet marked. It branches on the event type. The first transaction inserts the run and its `new` step. `bus_msg_id` is the primary key. `event_id` is unique, because hot can send the same event again under a new message id. A redelivery does not enter the pipeline again. This transaction does not move the project's latest bus id.
 
 A published turn then runs `vectorize`, then `memory`, then `finalize`. The audio vector is not a gate. A memory failure leaves the latest bus id where it was, and the memory step retries. A session removal or a retraction runs `delete`, then `finalize`. A revision whose quote changed runs `vectorize`, then `memory`, then `finalize`, and keeps the same `session_id` and `turn_id`. Principal and membership events make the affected records unreachable for that person. Delibero does not keep its own membership list.
 
@@ -161,33 +161,15 @@ A crash before that transaction leaves the run unfinished. The retry overwrites 
 
 ## 7. Memory
 
-Memory is one agent call per chunk, after the text vector is ready. The call returns a session memory and the user memories for that chunk. Both are linked by fields, not by wording. The link is the hot turn identity.
+Memory is one agent call per chunk, after the text vector is ready. The call returns the session memory text and, optionally, one user memory text. The worker links both to the chunk it claimed. That link is the hot turn. The model does not receive or return the session, the turn, the speaker, or the times.
 
-The previous session memory for that session is an input. It is the latest `ready` memory point for that session, ordered by `bus_msg_id`. Tools may browse chunk and memory points. They do not read hot's tables.
+The previous session memory for that session is an input. It is the latest `ready` memory point for that session, ordered by `bus_msg_id`. Tools may browse the quote of a chunk and the text of a memory. They do not read hot's tables and they do not show turn ids.
 
 ```json
-{
-  "session_id": 42,
-  "turn_id": 18,
-  "start_at": "…",
-  "end_at": "…",
-  "session_memory": {
-    "text": "…",
-    "turns": [{ "session_id": 42, "turn_id": 18 }]
-  },
-  "user_memories": [
-    {
-      "speaker_id": 7,
-      "text": "…",
-      "turns": [{ "session_id": 42, "turn_id": 18 }]
-    }
-  ]
-}
+{ "session_memory": "…", "user_memory": "…" }
 ```
 
-A user memory is stored only when its `speaker_id` is a speaker on a turn in this chunk. A speaker that appears only in a turn the tools read is not valid here. The session-memory text may mention that person and carries that person's `session_id` and `turn_id`. It does not create a user memory for them.
-
-The first chunking rule makes the valid set a single speaker, the `session_speaker_id` on the turn. The response may contain one user memory for that speaker, or none. A hot user id is stored only when the speaker is already linked. The agent does not invent a person from a name in the text.
+The session-memory text may mention another person. That mention does not create a user memory. A user memory, when the model returns one, is stored for the speaker of this chunk. A hot user id is stored only when that speaker is already linked. The agent does not invent a person from a name in the text.
 
 Validation runs before any memory point is written. A failure writes nothing for that call and leaves the chunk point in place. The call retries.
 

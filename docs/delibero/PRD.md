@@ -57,10 +57,10 @@ The first producer does not publish a channel. One session is one room.
 
 | Event | What it carries | What Delibero does |
 | --- | --- | --- |
-| `session.opened` | Tenant, project, session, start time, and the session user when hot knows one | Opens a place for later turns |
-| `session.closed` | Tenant, project, session, end time, reason | Stops waiting for turns from that session |
+| `session.created` | Tenant, project, session, start time, and the session user when hot knows one | Opens a place for later turns |
+| `session.ended` | Tenant, project, session, end time, reason | Stops waiting for turns from that session |
 | `session.removed` | Tenant, project, session | Drops every passage and claim from that session and marks dependent reports and answers behind |
-| `turn.ready` | Tenant, project, session, speaker, optional person, start, end, text, producer sequence | The only turn Delibero indexes or cites |
+| `transcript.created` | Tenant, project, session, `turn_index`, `session_speaker_id`, `start_at`, `end_at`, text, optional media pointer | The only turn Delibero indexes or cites |
 | `turn.revised` | Same identity as the turn it replaces, plus the new text or bounds | Replaces that turn's claim and marks dependents behind |
 | `turn.retracted` | The turn identity | Drops that turn's claim and marks dependents behind |
 | `speaker.linked` | Tenant, project, session, speaker, and the person, or an unlink, including a merge of two speakers | Moves later reads onto that person. Until this event, the speaker stays unnamed |
@@ -88,7 +88,7 @@ A later marketplace entry for Delibero declares the product name and version, th
 
 All of these live in Delibero's store. None of them are rows in the producer's session or transcript tables.
 
-- **Passage.** One finished turn, kept so Ask can retrieve it by words and by similarity. Each passage points at one `turn.ready` event.
+- **Passage.** One finished turn, kept so Ask can retrieve it by words and by similarity. Each passage points at one `transcript.created` event.
 - **Claim.** One source span: producer event id, tenant, project, session, speaker, person when linked, start, end, and the quoted text. A report sentence or an answer references claims. It does not bury the source inside the sentence.
 - **Topic report.** The document a person reads. It has a subject, the sessions it covers, the time span, the prose, the claims, and a fingerprint of every published event the edition consumed. Consumed includes an event the agent considered and left out of the prose. Editions accumulate. The previous text remains.
 - **Topic proposal.** A subject detection suggests, or a person names, before an agent has written an edition. A proposal is not a report.
