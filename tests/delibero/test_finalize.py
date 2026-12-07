@@ -301,7 +301,7 @@ def test_finalize_for_short_event_with_zero_points_still_finishes(
         with engine.connect() as connection:
             _accept(
                 connection,
-                _message(bus_msg_id=20, event_id="evt-open", event_type="session.opened"),
+                _message(bus_msg_id=20, event_id="evt-open", event_type="session.created"),
             )
             outcome = finalize_run(connection, run_id=20, points=points)
             assert outcome.status == "done"
@@ -540,11 +540,11 @@ def _accept(connection: Connection, message: dict[str, object]) -> None:
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
-        "speaker": "7",
+        "turn_index": 18,
+        "session_speaker_id": 7,
         "text": "the quoted turn",
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,

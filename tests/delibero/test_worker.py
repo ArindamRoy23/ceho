@@ -684,11 +684,11 @@ def _recording_handlers(calls: list[tuple[int, str]]) -> StepHandlers:
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
-        "speaker": "7",
+        "turn_index": 18,
+        "session_speaker_id": 7,
         "text": _QUOTE,
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,

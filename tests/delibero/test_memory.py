@@ -56,7 +56,7 @@ _PROMPT = "memory-v1"
 def _valid_response(
     *,
     session_id: str = _SESSION,
-    turn_id: str = "18",
+    turn_id: str = "0",
     start_at: str = "2026-10-31T09:00:00Z",
     end_at: str = "2026-10-31T09:00:01Z",
     session_text: str = "Speaker 7 proposed shipping the pilot next week.",
@@ -501,10 +501,10 @@ def test_previous_session_memory_uses_latest_ready_point_for_session(
         ready=True,
     )
 
-    caller = FixedCaller(_valid_response(turn_id="20"))
+    caller = FixedCaller(_valid_response(turn_id="2"))
     try:
         with engine.connect() as connection:
-            msg = _message(bus_msg_id=10, event_id="evt-2", turn_id="20", turn_index=2)
+            msg = _message(bus_msg_id=10, event_id="evt-2", turn_index=2)
             _accept_and_vectorize(connection, msg, chunks)
             outcome = write_memory(
                 connection,
@@ -529,17 +529,17 @@ def test_session_turn_waits_for_earlier_ready_memory_while_other_session_runs(
     engine = create_database_engine(migrated_database)
     chunks = MemoryChunkStore()
     memories = InMemoryMemoryStore()
-    caller_a = FixedCaller(_valid_response(turn_id="19"))
-    caller_b = FixedCaller(_valid_response(session_id="session-b", turn_id="1"))
+    caller_a = FixedCaller(_valid_response(turn_id="1"))
+    caller_b = FixedCaller(_valid_response(session_id="session-b", turn_id="0"))
     try:
         with engine.connect() as connection:
             # Session A turn 0 is written with ready=False (not finalized yet)
-            msg_a0 = _message(bus_msg_id=10, event_id="evt-a0", turn_id="18", turn_index=0)
+            msg_a0 = _message(bus_msg_id=10, event_id="evt-a0", turn_index=0)
             _accept_and_vectorize(connection, msg_a0, chunks)
             write_memory(
                 connection,
                 msg_a0,
-                caller=FixedCaller(_valid_response(turn_id="18")),
+                caller=FixedCaller(_valid_response(turn_id="0")),
                 embedder=FixedEmbedder(),
                 chunks=chunks,
                 memories=memories,
@@ -548,7 +548,7 @@ def test_session_turn_waits_for_earlier_ready_memory_while_other_session_runs(
             )
 
             # Session A turn 1 must wait because turn 0 memory is ready=False
-            msg_a1 = _message(bus_msg_id=11, event_id="evt-a1", turn_id="19", turn_index=1)
+            msg_a1 = _message(bus_msg_id=11, event_id="evt-a1", turn_index=1)
             _accept_and_vectorize(connection, msg_a1, chunks)
             outcome_a1 = write_memory(
                 connection,
@@ -569,7 +569,6 @@ def test_session_turn_waits_for_earlier_ready_memory_while_other_session_runs(
                 bus_msg_id=12,
                 event_id="evt-b0",
                 session_id="session-b",
-                turn_id="1",
                 turn_index=0,
             )
             _accept_and_vectorize(connection, msg_b0, chunks)
@@ -612,10 +611,10 @@ def test_producer_sequence_and_gap_hold_later_turn(migrated_database: str) -> No
     memories.points["m0"] = _ready_memory_point(
         event_id="evt-0", bus_msg_id=5, turn_index=0, text="zero", ready=True
     )
-    caller2 = FixedCaller(_valid_response(turn_id="20"))
+    caller2 = FixedCaller(_valid_response(turn_id="2"))
     try:
         with engine.connect() as connection:
-            msg2 = _message(bus_msg_id=10, event_id="evt-2", turn_id="20", turn_index=2)
+            msg2 = _message(bus_msg_id=10, event_id="evt-2", turn_index=2)
             _accept_and_vectorize(connection, msg2, chunks)
             outcome2 = write_memory(
                 connection,
@@ -631,12 +630,12 @@ def test_producer_sequence_and_gap_hold_later_turn(migrated_database: str) -> No
             assert caller2.requests == []
 
             # Now turn 1 arrives with higher bus_msg_id (11), finishes, and becomes ready
-            msg1 = _message(bus_msg_id=11, event_id="evt-1", turn_id="19", turn_index=1)
+            msg1 = _message(bus_msg_id=11, event_id="evt-1", turn_index=1)
             _accept_and_vectorize(connection, msg1, chunks)
             outcome1 = write_memory(
                 connection,
                 msg1,
-                caller=FixedCaller(_valid_response(turn_id="19")),
+                caller=FixedCaller(_valid_response(turn_id="1")),
                 embedder=FixedEmbedder(),
                 chunks=chunks,
                 memories=memories,
@@ -753,10 +752,10 @@ def test_tool_browse_filters_to_ready_points_of_tenant_and_project(
         ready=True,
     )
 
-    caller = FixedCaller(_valid_response(turn_id="19"), browse_on_call=True)
+    caller = FixedCaller(_valid_response(turn_id="1"), browse_on_call=True)
     try:
         with engine.connect() as connection:
-            msg = _message(bus_msg_id=10, event_id="evt-1", turn_id="19", turn_index=1)
+            msg = _message(bus_msg_id=10, event_id="evt-1", turn_index=1)
             _accept_and_vectorize(connection, msg, chunks)
             outcome = write_memory(
                 connection,
@@ -1079,7 +1078,7 @@ def test_logs_carry_ids_and_omit_memory_text_and_secrets(
     fields = done_logs[-1].ceho_fields  # type: ignore[attr-defined]
     assert fields["event_id"] == "evt-1"
     assert fields["session_id"] == _SESSION
-    assert fields["turn_id"] == "18"
+    assert fields["turn_id"] == "0"
     assert fields["speaker_id"] == "7"
     assert secret_text not in caplog.text
     assert _QUOTE not in caplog.text
@@ -1098,7 +1097,7 @@ def _chunk_context(*, hot_user_id: str | None = None) -> ChunkContext:
         tenant_id=_TENANT,
         project_id=_PROJECT,
         session_id=_SESSION,
-        turn_id="18",
+        turn_id="0",
         turn_index=0,
         speaker_id="7",
         hot_user_id=hot_user_id,
@@ -1172,12 +1171,11 @@ class _NoChunks:
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
         "turn_index": 0,
-        "speaker": "7",
+        "session_speaker_id": 7,
         "text": _QUOTE,
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,

@@ -48,9 +48,9 @@ Hot remains the owner of accounts, membership, sessions, and media bytes.
 
 ## 3. The commit
 
-The ingest unit is one published turn. Hot emits it as `transcript.created`. The event id is the bus id. Delibero dedupes on it. The durable turn identity is the pair the event already carries: `session_id` and `turn_id` (`turn_index` on the payload).
+The ingest unit is one published turn. Hot emits it as `transcript.created`. The event id is the bus id. Delibero dedupes on it. The durable turn identity is the pair the event already carries: `session_id` and `turn_index`.
 
-The payload carries the turn text, the session speaker, the start and end, and an optional media pointer (`media_object_id` and the start and end offsets). The audio bytes stay in hot's object storage. A commit with no media pointer is still a valid text commit.
+The payload carries `turn_index`, `session_speaker_id`, `text`, `start_at`, `end_at`, and an optional media pointer (`media_object_id` and the start and end offsets). The chunk records `turn_index` as `turn_id`. The audio bytes stay in hot's object storage. A commit with no media pointer is still a valid text commit.
 
 A repeated delivery of the same event id changes nothing. Once the run is stored, that bus message is marked so a later poll skips it. The bus keeps the message until its own retention clears it. Citations do not point at that message. The bus assigns an increasing message id for the whole queue. That id is not a hot turn id.
 

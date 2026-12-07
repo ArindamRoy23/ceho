@@ -87,9 +87,9 @@ The step list is chosen from the event type:
 | `turn.revised` whose quote changed, or whose chunk is missing | `new`, `vectorize`, `memory`, `finalize` |
 | `turn.revised` whose stored quote is unchanged | `new`, `finalize` |
 | `turn.retracted`, `session.removed` | `new`, `delete`, `finalize` |
-| `principal.removed`, `membership.changed`, `session.opened`, `session.closed` | `new`, `finalize` |
+| `principal.removed`, `membership.changed`, `session.created`, `session.ended` | `new`, `finalize` |
 
-An unknown type is a failed run with only `new`. It is not the short list. `principal.removed` stores a null `session_id` and still inserts the project when the event has one. A turn's `session_id` is taken from the message, then from the payload. `turn_id`, `speaker`, `text`, `start`, and `end` are required for `transcript.created` and `turn.revised`. `start` equal to `end` is valid. `end` before `start` is not. A media pointer is optional. When `media_object_id` is set, both offsets are required, neither may be negative, and the end offset may not precede the start. Offsets without a media id are rejected. The text path does not read object storage.
+An unknown type is a failed run with only `new`. It is not the short list. `session.opened` and `session.closed` are unknown. `principal.removed` stores a null `session_id` and still inserts the project when the event has one. A turn's `session_id` is taken from the message, then from the payload. `turn_index`, `session_speaker_id`, `text`, `start_at`, and `end_at` are required for `transcript.created` and `turn.revised`. The chunk records `turn_index` as `turn_id`. `start_at` equal to `end_at` is valid. `end_at` before `start_at` is not. A media pointer is optional. When `media_object_id` is set, both offsets are required, neither may be negative, and the end offset may not precede the start. Offsets without a media id are rejected. The text path does not read object storage.
 
 Quote changes go through `ChunkPoints.quote_for_turn`. The listener compares that string to the payload `text`. No point means the quote changed. The real point store is the vectorizer. This slice tests the port with a fake.
 

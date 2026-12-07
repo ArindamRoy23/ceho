@@ -404,12 +404,12 @@ def _turn(
     payload: Mapping[str, object],
 ) -> tuple[str, str, str, str, str, str, str | None, int | None, int | None] | str:
     session_id = _identifier(message.get("session_id")) or _identifier(payload.get("session_id"))
-    turn_id = _named_id(payload, message, "turn_id")
+    turn_id = _named_id(payload, message, "turn_index")
     if session_id is None or turn_id is None:
-        return "turn is required"
-    speaker = _speaker(payload.get("speaker"))
+        return "turn_index is required"
+    speaker = _speaker(payload.get("session_speaker_id"))
     if speaker is None:
-        return "speaker is required"
+        return "session_speaker_id is required"
     quote = payload.get("text")
     if not isinstance(quote, str) or not quote.strip():
         return "quote is empty"
@@ -423,18 +423,18 @@ def _turn(
 
 
 def _span(payload: Mapping[str, object]) -> tuple[str, str] | str:
-    start = payload.get("start")
-    end = payload.get("end")
+    start = payload.get("start_at")
+    end = payload.get("end_at")
     if start is None:
-        return "start is required"
+        return "start_at is required"
     if end is None:
-        return "end is required"
+        return "end_at is required"
     if _ended_before(start, end):
-        return "end is before start"
+        return "end_at is before start_at"
     started = _time_text(start)
     ended = _time_text(end)
     if started is None or ended is None:
-        return "start is invalid"
+        return "start_at is invalid"
     return started, ended
 
 

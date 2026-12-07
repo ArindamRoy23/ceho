@@ -237,7 +237,7 @@ def test_session_removed_and_turn_retracted_insert_delete(migrated_database: str
 
 @pytest.mark.parametrize(
     "event_type",
-    ["session.opened", "session.closed", "principal.removed", "membership.changed"],
+    ["session.created", "session.ended", "principal.removed", "membership.changed"],
 )
 def test_short_events_insert_new_and_finalize(migrated_database: str, event_type: str) -> None:
     chunks = FakeChunks({("session-1", "18"): _QUOTE})
@@ -398,7 +398,7 @@ def test_later_run_of_the_same_session_waits_while_the_first_is_open(
             accept(connection, _message())
             accept(
                 connection,
-                _message(bus_msg_id=11, event_id="evt-2", turn_id="19"),
+                _message(bus_msg_id=11, event_id="evt-2", turn_index=19),
             )
             first = claim_next(connection)
             second = claim_next(connection)
@@ -424,7 +424,7 @@ def test_another_session_can_be_claimed_while_the_first_step_is_open(
             accept(connection, _message())
             accept(
                 connection,
-                _message(bus_msg_id=11, event_id="evt-2", session_id="session-2", turn_id="19"),
+                _message(bus_msg_id=11, event_id="evt-2", session_id="session-2", turn_index=19),
             )
             first = claim_next(connection)
             second = claim_next(connection)
@@ -443,7 +443,7 @@ def test_finalize_waits_while_an_older_run_in_the_project_is_open(
             accept(connection, _message())
             accept(
                 connection,
-                _message(bus_msg_id=11, event_id="evt-2", session_id="session-2", turn_id="19"),
+                _message(bus_msg_id=11, event_id="evt-2", session_id="session-2", turn_index=19),
             )
             _mark_steps_done(connection, 11, ("vectorize", "memory"))
             claimed = claim_next(connection)
@@ -526,17 +526,17 @@ def test_created_at_is_set_while_the_run_is_accepted(migrated_database: str) -> 
     ("overrides", "error"),
     [
         ({"session_id": None}, "session_id is required"),
-        ({"turn_id": None}, "turn_id is required"),
-        ({"speaker": None}, "speaker is required"),
+        ({"turn_index": None}, "turn_index is required"),
+        ({"session_speaker_id": None}, "session_speaker_id is required"),
         ({"text": None}, "text is required"),
-        ({"start": None}, "start is required"),
-        ({"end": None}, "end is required"),
+        ({"start_at": None}, "start_at is required"),
+        ({"end_at": None}, "end_at is required"),
         ({"text": "   "}, "text is empty"),
         (
-            {"start": "2026-10-31T09:00:02Z", "end": "2026-10-31T09:00:01Z"},
-            "end is before start",
+            {"start_at": "2026-10-31T09:00:02Z", "end_at": "2026-10-31T09:00:01Z"},
+            "end_at is before start_at",
         ),
-        ({"start": 5, "end": 3}, "end is before start"),
+        ({"start_at": 5, "end_at": 3}, "end_at is before start_at"),
         ({"media_object_id": "media-1", "media_start_offset_ms": 0}, "media offset is required"),
         (
             {"media_start_offset_ms": 0, "media_end_offset_ms": 10},
@@ -633,8 +633,8 @@ def test_retraction_without_a_turn_is_failed(migrated_database: str) -> None:
     engine = create_database_engine(migrated_database)
     try:
         with engine.connect() as connection:
-            accept(connection, _message(event_type="turn.retracted", turn_id=None))
-            assert _steps(connection, 10)["new"] == ("failed", 0, "turn_id is required")
+            accept(connection, _message(event_type="turn.retracted", turn_index=None))
+            assert _steps(connection, 10)["new"] == ("failed", 0, "turn_index is required")
     finally:
         engine.dispose()
 
@@ -653,11 +653,32 @@ def test_membership_changed_without_a_project_inserts_no_run(migrated_database: 
         engine.dispose()
 
 
-def test_unknown_event_type_is_failed(migrated_database: str) -> None:
+def test_previous_turn_field_names_are_rejected(migrated_database: str) -> None:
+    engine = create_database_engine(migrated_database)
+    message = _message()
+    message["payload"] = {
+        "turn_id": "18",
+        "speaker": "7",
+        "text": _QUOTE,
+        "start": "2026-10-31T09:00:00Z",
+        "end": "2026-10-31T09:00:01Z",
+    }
+    try:
+        with engine.connect() as connection:
+            record = accept(connection, message)
+            step = _steps(connection, 10)["new"]
+        assert record is not None and record.status == "failed"
+        assert step == ("failed", 0, "turn_index is required")
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("event_type", ["turn.ready", "session.opened", "session.closed"])
+def test_unknown_event_type_is_failed(migrated_database: str, event_type: str) -> None:
     engine = create_database_engine(migrated_database)
     try:
         with engine.connect() as connection:
-            record = accept(connection, _message(event_type="turn.ready"))
+            record = accept(connection, _message(event_type=event_type))
             steps = _steps(connection, 10)
         assert record is not None and record.status == "failed"
         assert steps == {"new": ("failed", 0, "unknown event type")}
@@ -789,11 +810,11 @@ def _mark_steps_done(connection: Connection, run_id: int, steps: tuple[str, ...]
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
-        "speaker": "7",
+        "turn_index": 18,
+        "session_speaker_id": 7,
         "text": _QUOTE,
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,

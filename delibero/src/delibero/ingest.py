@@ -34,8 +34,8 @@ _KNOWN_TYPES = frozenset(
         "session.removed",
         "principal.removed",
         "membership.changed",
-        "session.opened",
-        "session.closed",
+        "session.created",
+        "session.ended",
     }
 )
 _STEP_RANK = {
@@ -460,8 +460,8 @@ def _decide_delete(
     session_id = _session_id(message, payload)
     if session_id is None:
         return _Decision("failed", None, ("new",), "session_id is required")
-    if event_type == "turn.retracted" and _named_id(payload, message, "turn_id") is None:
-        return _Decision("failed", session_id, ("new",), "turn_id is required")
+    if event_type == "turn.retracted" and _named_id(payload, message, "turn_index") is None:
+        return _Decision("failed", session_id, ("new",), "turn_index is required")
     return _Decision("accepted", session_id, _DELETE_STEPS, None)
 
 
@@ -469,16 +469,16 @@ def _turn(message: Mapping[str, object], payload: Mapping[str, object]) -> _Turn
     session_id = _session_id(message, payload)
     if session_id is None:
         return "session_id is required"
-    turn_id = _named_id(payload, message, "turn_id")
+    turn_id = _named_id(payload, message, "turn_index")
     if turn_id is None:
-        return "turn_id is required"
-    speaker = payload.get("speaker")
+        return "turn_index is required"
+    speaker = payload.get("session_speaker_id")
     if isinstance(speaker, str):
         speaker_ok = bool(speaker.strip())
     else:
         speaker_ok = isinstance(speaker, int) and not isinstance(speaker, bool)
     if not speaker_ok:
-        return "speaker is required"
+        return "session_speaker_id is required"
     quote = payload.get("text")
     if not isinstance(quote, str):
         return "text is required"
@@ -494,30 +494,30 @@ def _turn(message: Mapping[str, object], payload: Mapping[str, object]) -> _Turn
 
 
 def _span(payload: Mapping[str, object]) -> str | None:
-    if "start" not in payload or payload.get("start") is None:
-        return "start is required"
-    if "end" not in payload or payload.get("end") is None:
-        return "end is required"
-    start = payload.get("start")
-    end = payload.get("end")
+    if "start_at" not in payload or payload.get("start_at") is None:
+        return "start_at is required"
+    if "end_at" not in payload or payload.get("end_at") is None:
+        return "end_at is required"
+    start = payload.get("start_at")
+    end = payload.get("end_at")
     started_number = _number(start)
     ended_number = _number(end)
     if started_number is not None and ended_number is not None:
         if ended_number < started_number:
-            return "end is before start"
+            return "end_at is before start_at"
         return None
     started = _instant(start)
     ended = _instant(end)
     if started is None:
-        return "start is invalid"
+        return "start_at is invalid"
     if ended is None:
-        return "end is invalid"
+        return "end_at is invalid"
     try:
         ended_before = ended < started
     except TypeError:
-        return "start is invalid"
+        return "start_at is invalid"
     if ended_before:
-        return "end is before start"
+        return "end_at is before start_at"
     return None
 
 
