@@ -71,6 +71,14 @@ def test_transcript_speaker_cannot_be_deleted_while_referenced() -> None:
     assert foreign_key.initially == "DEFERRED"
 
 
+def test_outbox_event_stores_a_nonblank_project_id() -> None:
+    outbox = as_table(OutboxEvent)
+
+    assert not outbox.c.project_id.nullable
+    assert outbox.c.project_id.type.python_type is str
+    assert "btrim(project_id)" in str(_check(outbox, "outbox_events_project_id_check").sqltext)
+
+
 def test_pending_outbox_event_blocks_session_delete(active_session: ActiveSession) -> None:
     with active_session.connect() as connection:
         with connection.begin():
