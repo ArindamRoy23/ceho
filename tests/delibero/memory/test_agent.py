@@ -12,7 +12,14 @@ from delibero.memory.types import ChunkContext, MemoryCallError, MemoryPoint, Me
 from delibero.memory.validation import validate_memory_response
 from delibero.vectorize import ChunkPoint, chunk_point_id
 from pydantic import ValidationError
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    UserPromptPart,
+)
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -85,21 +92,8 @@ def test_pydantic_ai_caller_uses_structured_output_and_registers_browse_tools() 
                 ToolCallPart(
                     tool_name=output_tool,
                     args={
-                        "session_id": "session-1",
-                        "turn_id": "18",
-                        "start_at": "2026-10-31T09:00:00Z",
-                        "end_at": "2026-10-31T09:00:01Z",
-                        "session_memory": {
-                            "text": "Session note.",
-                            "turns": [{"session_id": "session-1", "turn_id": "18"}],
-                        },
-                        "user_memories": [
-                            {
-                                "speaker_id": "7",
-                                "text": "User note.",
-                                "turns": [{"session_id": "session-1", "turn_id": "18"}],
-                            }
-                        ],
+                        "session_memory": "Session note.",
+                        "user_memory": "User note.",
                     },
                 )
             ]
@@ -123,6 +117,37 @@ def test_pydantic_ai_caller_uses_structured_output_and_registers_browse_tools() 
     assert validated.user_memory.text == "User note."
 
 
+def test_prompt_sends_the_quote_and_not_the_chunk_identity() -> None:
+    captured: list[ModelMessage] = []
+
+    def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        captured.extend(messages)
+        output_tool = info.output_tools[0].name
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=output_tool,
+                    args={"session_memory": "Session note.", "user_memory": None},
+                )
+            ]
+        )
+
+    caller = PydanticAIMemoryCaller(model_id=_LLM_MODEL, model=FunctionModel(fake_model))
+    caller.generate(_sample_request(), _empty_browser())
+    prompt = "\n".join(
+        part.content
+        for message in captured
+        if isinstance(message, ModelRequest)
+        for part in message.parts
+        if isinstance(part, UserPromptPart) and isinstance(part.content, str)
+    )
+    assert "we should ship" in prompt
+    assert "session-1" not in prompt
+    assert "turn_id" not in prompt
+    assert "speaker_id" not in prompt
+    assert "start_at" not in prompt
+
+
 def test_pydantic_ai_caller_rejects_plain_text_output() -> None:
     def fake_model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
         return ModelResponse(parts=[TextPart(content="plain unstructured text")])
@@ -141,21 +166,15 @@ def test_pydantic_ai_caller_propagates_timeout_error() -> None:
         caller.generate(_sample_request(), _empty_browser())
 
 
-def test_memory_agent_output_forbids_extra_fields() -> None:
+def test_memory_agent_output_is_text_only() -> None:
+    parsed = MemoryAgentOutput.model_validate(
+        {"session_memory": "Session note.", "user_memory": "User note."}
+    )
+    assert parsed.session_memory == "Session note."
+    assert parsed.user_memory == "User note."
     with pytest.raises(ValidationError):
         MemoryAgentOutput.model_validate(
-            {
-                "session_id": "session-1",
-                "turn_id": "18",
-                "start_at": "2026-10-31T09:00:00Z",
-                "end_at": "2026-10-31T09:00:01Z",
-                "session_memory": {
-                    "text": "Session note.",
-                    "turns": [{"session_id": "session-1", "turn_id": "18"}],
-                },
-                "user_memories": [],
-                "unexpected": True,
-            }
+            {"session_memory": "Session note.", "session_id": "session-1", "turn_id": "18"}
         )
 
 

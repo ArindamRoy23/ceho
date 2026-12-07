@@ -580,6 +580,58 @@ def test_invalid_transcript_is_a_failed_run(
         engine.dispose()
 
 
+def test_hot_channel_id_inserts_one_project(migrated_database: str) -> None:
+    channel_id = "42"
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.connect() as connection:
+            for event_type, bus_msg_id, event_id in (
+                ("session.created", 10, "evt-created"),
+                ("session.ended", 11, "evt-ended"),
+                ("transcript.created", 12, "evt-transcript"),
+            ):
+                accept(
+                    connection,
+                    _message(
+                        event_type=event_type,
+                        bus_msg_id=bus_msg_id,
+                        event_id=event_id,
+                        project_id=channel_id,
+                        session_id="session-9",
+                    ),
+                )
+            projects = _projects(connection)
+            runs = _runs(connection)
+        assert [project.project_id for project in projects] == [channel_id]
+        assert [run.event_type for run in runs] == [
+            "session.created",
+            "session.ended",
+            "transcript.created",
+        ]
+        assert {run.project_id for run in runs} == {channel_id}
+    finally:
+        engine.dispose()
+
+
+def test_message_without_project_id_is_skipped(migrated_database: str) -> None:
+    engine = create_database_engine(migrated_database)
+    message = _message()
+    del message["project_id"]
+    recorded: list[str] = []
+
+    def note_recorded() -> None:
+        recorded.append("recorded")
+
+    try:
+        with engine.connect() as connection:
+            assert accept(connection, message, on_recorded=note_recorded) is None
+            assert recorded == []
+            assert _runs(connection) == []
+            assert _projects(connection) == []
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
