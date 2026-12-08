@@ -1,20 +1,21 @@
 """Process logging: one level, one stderr handler, one JSON line.
 
 This logger belongs to Delibero. It does not import the hot path and it does
-not load ``.env``. The entrypoint passes the accepted ``LOG_LEVEL``.
+not load ``.env``. ``configure`` reads ``LOG_LEVEL`` and sets the process level.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import traceback
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from types import TracebackType
 
-_INVALID_LEVEL = "LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL"
+INVALID_LOG_LEVEL = "LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL"
 _LEVELS = {
     "DEBUG": logging.DEBUG,
     "INFO": logging.INFO,
@@ -95,21 +96,15 @@ def get_logger(name: str) -> _Logger:
     return _Logger(logging.getLogger(name))
 
 
-def configure(level: str) -> None:
-    """Set the process level and write every log as one JSON line on stderr.
+def configure(environment: Mapping[str, str] | None = None) -> None:
+    """Set the process-global level from ``LOG_LEVEL`` and write JSON to stderr.
 
-    ``level`` is the accepted name. This function does not read the process
-    environment and does not load ``.env``.
+    An explicit mapping is used as given. With no mapping, read the process
+    environment. This does not load ``.env``. An unknown level is written to
+    stderr and raised before the handler is installed.
     """
-    global _handler
-    level_name = _level_name(level)
-    numeric = _LEVELS[level_name]
-    if _handler is None:
-        _handler = logging.StreamHandler(sys.stderr)
-        _handler.setFormatter(_JsonFormatter())
-    _handler.setLevel(numeric)
-    _attach_owners(numeric)
-    _release_children()
+    source = os.environ if environment is None else environment
+    _install(_accepted_level(source))
 
 
 def reset_logging() -> None:
@@ -126,11 +121,24 @@ def reset_logging() -> None:
         lib.propagate = True
 
 
-def _level_name(level: str) -> str:
-    name = level.strip()
+def _accepted_level(environment: Mapping[str, str]) -> str:
+    name = environment.get("LOG_LEVEL", "INFO").strip()
     if name not in _LEVELS:
-        raise LoggingConfigurationError(_INVALID_LEVEL)
+        sys.stderr.write(INVALID_LOG_LEVEL + "\n")
+        raise LoggingConfigurationError(INVALID_LOG_LEVEL)
     return name
+
+
+def _install(level_name: str) -> None:
+    """Attach the stderr handler at ``level_name`` for the rest of the process."""
+    global _handler
+    numeric = _LEVELS[level_name]
+    if _handler is None:
+        _handler = logging.StreamHandler(sys.stderr)
+        _handler.setFormatter(_JsonFormatter())
+    _handler.setLevel(numeric)
+    _attach_owners(numeric)
+    _release_children()
 
 
 def _attach_owners(level: int) -> None:

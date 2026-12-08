@@ -31,13 +31,13 @@ The version table lives in the `delibero` schema so `public` gains no Delibero t
 
 Startup does not call `metadata.create_all()` and does not run Alembic. The revision is the only creator of the tables. Startup opens an engine, runs `SELECT 1`, logs `process ready`, resets leftover `attempt_count` on pending steps of accepted runs back to 0, and enters the poll loop until stopped by `SIGINT` or `SIGTERM`. It does not bind a product HTTP socket.
 
-`.env` is loaded only in `delibero.config.process_environment`. The entrypoint calls that once when it has no explicit mapping, before it reads `LOG_LEVEL`, and passes that mapping to `Settings.from_environment`. An explicit mapping does not load the file. Reading the mapping again does not load it again.
+`.env` is loaded only in `delibero.config.process_environment`. The entrypoint calls that once when it has no explicit mapping, then passes that mapping to `configure` and to `Settings.from_environment`. An explicit mapping does not load the file. Passing the mapping again does not load it again. Importing the config module does not load the file, so a caller that supplies a mapping stays off the process environment.
 
 A driver error is logged as `database check failed` with the exception class name and no traceback. The psycopg message repeats the URL, password included. The entrypoint then logs `process exiting` with `error=database unreachable` and returns exit code 1. The connection attempt gives up after five seconds.
 
 ## Logging
 
-The entrypoint calls `delibero.logging.configure` once, after `LOG_LEVEL` is accepted and before settings or the engine. It passes that accepted level. `configure` does not read `CEHO_LOG_LEVEL` and does not load `.env`. Unset means `INFO`. `debug`, `TRACE`, and an empty value exit with `LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL` and do not configure logging, open the database, or bind a socket.
+The entrypoint calls `delibero.logging.configure` once with that mapping, before settings or the engine. `configure` reads `LOG_LEVEL` and sets the process-global level. It does not read `CEHO_LOG_LEVEL` and does not load `.env`. Unset means `INFO`. `debug`, `TRACE`, and an empty value are written to stderr by `configure` as `LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL`. The handler is not installed, and the entrypoint returns 1 before settings or the database.
 
 `configure` writes one stderr JSON line and attaches that handler to the `delibero` logger, SQLAlchemy, and LiteLLM. A child logger such as `delibero.main` propagates to `delibero`. Hot's `configure` does not attach `delibero`. This process has no degraded path yet, so it has no WARNING. An unreachable database is ERROR in the checker, because that function returns the failure to its caller, and CRITICAL in the entrypoint, because the process exits.
 
