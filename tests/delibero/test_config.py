@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from delibero.config import (
     DEFAULT_POLL_INTERVAL_SECONDS,
@@ -9,6 +11,7 @@ from delibero.config import (
     ConfigurationError,
     Settings,
     log_level,
+    process_environment,
 )
 
 
@@ -111,6 +114,46 @@ def test_invalid_poll_interval_names_the_setting(value: str) -> None:
 def test_poll_interval_defaults_when_unset() -> None:
     settings = Settings.from_environment(_environment())
     assert settings.poll_interval_seconds == DEFAULT_POLL_INTERVAL_SECONDS
+
+
+def test_dotenv_is_loaded_from_config_only() -> None:
+    package = Path(__file__).resolve().parents[2] / "delibero" / "src" / "delibero"
+    found: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        for lineno, line in enumerate(path.read_text().splitlines(), start=1):
+            if "load_dotenv(" in line:
+                found.append(f"{path.relative_to(package.parents[2])}:{lineno}")
+    assert len(found) == 1
+    assert found[0].startswith("delibero/src/delibero/config.py:")
+
+
+def test_missing_mapping_loads_dotenv_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def load() -> bool:
+        nonlocal calls
+        calls += 1
+        return True
+
+    monkeypatch.setattr("delibero.config.load_dotenv", load)
+    monkeypatch.delenv("DELIBERO_DATABASE_URL", raising=False)
+
+    with pytest.raises(ConfigurationError, match="DELIBERO_DATABASE_URL must be configured"):
+        Settings.from_environment()
+
+    assert calls == 1
+
+
+def test_explicit_process_environment_does_not_load_dotenv(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail() -> bool:
+        raise AssertionError("explicit mapping loaded .env")
+
+    monkeypatch.setattr("delibero.config.load_dotenv", fail)
+    mapping = {"DELIBERO_DATABASE_URL": "postgresql://delibero:secret@db/delibero"}
+
+    assert process_environment(mapping) is mapping
 
 
 def test_explicit_mapping_does_not_load_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -33,6 +33,8 @@ The version table lives in the `delibero` schema so `public` gains no Delibero t
 
 Startup does not call `metadata.create_all()` and does not run Alembic. The revision is the only creator of the tables. Startup opens an engine, runs `SELECT 1`, logs `process ready`, resets leftover `attempt_count` on pending steps of accepted runs back to 0, and enters the poll loop until stopped by `SIGINT` or `SIGTERM`. It does not bind a product HTTP socket.
 
+`.env` is loaded only in `delibero.config.process_environment`. The entrypoint calls that once when it has no explicit mapping, before it reads `LOG_LEVEL`, and passes that mapping to `Settings.from_environment`. An explicit mapping does not load the file. Reading the mapping again does not load it again.
+
 A driver error is logged as `database check failed` with the exception class name and no traceback. The psycopg message repeats the URL, password included. The entrypoint then logs `process exiting` with `error=database unreachable` and returns exit code 1. The connection attempt gives up after five seconds.
 
 ## Logging

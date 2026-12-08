@@ -25,6 +25,50 @@ _READY = {
 }
 
 
+def test_startup_loads_dotenv_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = 0
+
+    def load() -> bool:
+        nonlocal calls
+        calls += 1
+        return True
+
+    for name in (
+        "LOG_LEVEL",
+        "DELIBERO_DATABASE_URL",
+        "DELIBERO_EMBEDDING_MODEL_ID",
+        "DELIBERO_PROMPT_VERSION",
+        "DELIBERO_TENANT_ID",
+        "DELIBERO_BUS_URL",
+        "DELIBERO_QDRANT_URL",
+        "DELIBERO_LLM_MODEL",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("delibero.config.load_dotenv", load)
+    monkeypatch.setattr("delibero.main.configure", lambda level: None)
+    monkeypatch.setattr(
+        "delibero.main.create_database_engine",
+        lambda database_url: (_ for _ in ()).throw(AssertionError("engine opened")),
+    )
+
+    assert run() == 1
+    assert calls == 1
+
+
+def test_explicit_environment_does_not_load_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail() -> bool:
+        raise AssertionError("explicit environment loaded .env")
+
+    monkeypatch.setattr("delibero.config.load_dotenv", fail)
+    monkeypatch.setattr("delibero.main.configure", lambda level: None)
+    monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())
+    monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+    monkeypatch.setattr("delibero.main.reset_stale_claims", lambda connection: 0)
+    monkeypatch.setattr("delibero.main.run_iteration", lambda *args, **kwargs: False)
+
+    assert run(_READY, bus=_EmptyBus(), max_iterations=1) == 0
+
+
 def test_valid_settings_configure_logging_before_opening_the_database(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

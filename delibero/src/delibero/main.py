@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-import os
 import signal
 import sys
 import threading
 from collections.abc import Mapping
 from types import FrameType
 
-from dotenv import load_dotenv
-
 from ceho.logging import configure, get_logger
-from delibero.config import INVALID_LOG_LEVEL, ConfigurationError, Settings, log_level
+from delibero.config import (
+    INVALID_LOG_LEVEL,
+    ConfigurationError,
+    Settings,
+    log_level,
+    process_environment,
+)
 from delibero.pipeline.accept import ChunkPoints
 from delibero.pipeline.handlers import build_pipeline
 from delibero.pipeline.steps import reset_stale_claims
@@ -38,11 +41,7 @@ def run(
     opened. An unknown ``LOG_LEVEL`` exits before either of those. This
     function does not listen on a socket and does not create tables.
     """
-    if environment is None:
-        load_dotenv()
-        source: Mapping[str, str] = os.environ
-    else:
-        source = environment
+    source = process_environment(environment)
     try:
         level = log_level(source)
     except ConfigurationError:

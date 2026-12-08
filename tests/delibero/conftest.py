@@ -9,8 +9,8 @@ from uuid import uuid4
 
 import pytest
 from alembic.config import Config
+from delibero.config import process_environment
 from delibero.utils.db import create_database_engine, postgres_driver_url
-from dotenv import load_dotenv
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url
 
@@ -23,7 +23,7 @@ _ROLE = "delibero_runtime"
 @pytest.fixture
 def delibero_database(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """Create an empty database and point Delibero at it."""
-    load_dotenv()
+    process_environment()
     admin_url = os.environ.get("DATABASE_URL", "").strip()
     if not admin_url:
         pytest.skip("DATABASE_URL is not set")
