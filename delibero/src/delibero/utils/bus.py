@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy import Engine, text
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.utils.db import create_database_engine
 
 logger = get_logger(__name__)

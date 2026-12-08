@@ -10,7 +10,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.base import Executable
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.pipeline.models import IngestRun, IngestStep, Project
 
 logger = get_logger(__name__)

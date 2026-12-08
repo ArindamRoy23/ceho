@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.pipeline.models import IngestRun, IngestStep, Project
 from delibero.utils.values import identifier, instant, named_id, number
 

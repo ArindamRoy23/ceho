@@ -11,7 +11,7 @@ from collections.abc import Mapping, Sequence
 
 from sqlalchemy.engine import Connection
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.pipeline.memory.browser import (
     ScopedBrowser,
     earlier_turns_ready,

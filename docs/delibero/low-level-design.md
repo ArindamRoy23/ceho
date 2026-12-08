@@ -10,11 +10,9 @@ Delibero is the cold product. It reads what hot publishes and keeps reports, ans
 
 A person asks, votes, or opens a report after the live session. That work has to start on a machine where the live session runtime is not installed. The only process that existed before this package was hot. Putting Delibero's rows in `ceho_core`, or importing `ceho.hot`, would make the cold product require the producer.
 
-The package is the workspace member `delibero`. Its entrypoint is `delibero`. It depends on the root package for the shared logger and does not import `ceho.hot` or `ceho.models`. Importing the logger does not import the live session.
+The package is the workspace member `delibero`. Its entrypoint is `delibero`. It does not depend on the root package and does not import `ceho`. The import test is the boundary: after `import delibero.main`, no `ceho` module is loaded.
 
-A third package that held only the logger was rejected for this slice. The logger already lives in `ceho.logging`. Moving it would touch every hot call site and would not change the runtime boundary this slice needs. The import test is the boundary: after `import delibero.main`, `ceho.hot` and `ceho.models` are absent.
-
-`uv sync` installs the member through the root dev group so the test suite can import it. `uv sync --no-dev` does not install it. The member declares a dependency on the root package, so the root is built as a wheel whose only package is `ceho`. That keeps `alembic`, `frontend`, and the Delibero tree out of the hot wheel. Installing the member still installs the root's libraries, because that is where the logger lives. Those libraries are present on disk. They are not imported.
+`uv sync` installs the member through the root dev group so the test suite can import it. `uv sync --no-dev` does not install it. The root wheel's only package is `ceho`, which keeps `alembic`, `frontend`, and the Delibero tree out of the hot wheel. Installing this member does not install that wheel.
 
 ## Why its own database
 
@@ -39,9 +37,9 @@ A driver error is logged as `database check failed` with the exception class nam
 
 ## Logging
 
-The entrypoint calls `configure` once, after `LOG_LEVEL` is accepted and before settings or the engine. `LOG_LEVEL` is Delibero's name. The shared logger still reads `CEHO_LOG_LEVEL`, so the entrypoint passes the accepted level in that mapping. Unset means `INFO`. `debug`, `TRACE`, and an empty value exit with `LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL` and do not configure logging, open the database, or bind a socket.
+The entrypoint calls `delibero.logging.configure` once, after `LOG_LEVEL` is accepted and before settings or the engine. It passes that accepted level. `configure` does not read `CEHO_LOG_LEVEL` and does not load `.env`. Unset means `INFO`. `debug`, `TRACE`, and an empty value exit with `LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL` and do not configure logging, open the database, or bind a socket.
 
-`configure` attaches the `delibero` logger to the same stderr JSON handler as `ceho`. A child logger such as `delibero.main` propagates to that logger. This process has no degraded path yet, so it has no WARNING. An unreachable database is ERROR in the checker, because that function returns the failure to its caller, and CRITICAL in the entrypoint, because the process exits.
+`configure` writes one stderr JSON line and attaches that handler to the `delibero` logger, SQLAlchemy, and LiteLLM. A child logger such as `delibero.main` propagates to `delibero`. Hot's `configure` does not attach `delibero`. This process has no degraded path yet, so it has no WARNING. An unreachable database is ERROR in the checker, because that function returns the failure to its caller, and CRITICAL in the entrypoint, because the process exits.
 
 ## The control-plane schema
 

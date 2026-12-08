@@ -989,7 +989,7 @@ def test_logs_carry_ids_and_omit_memory_text_and_secrets(
 
     done_logs = [record for record in caplog.records if record.message == "memory step done"]
     assert done_logs
-    fields = done_logs[-1].ceho_fields  # type: ignore[attr-defined]
+    fields = done_logs[-1].delibero_fields  # type: ignore[attr-defined]
     assert fields["event_id"] == "evt-1"
     assert fields["session_id"] == _SESSION
     assert fields["turn_id"] == "0"

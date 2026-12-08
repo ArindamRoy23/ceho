@@ -1,4 +1,4 @@
-"""The Delibero package does not import the live session runtime."""
+"""The Delibero package does not import ceho."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "delibero" / "src" / "delibero"
-FORBIDDEN = ("ceho.hot", "ceho.models")
+FORBIDDEN = ("ceho",)
 
 
-def test_package_source_does_not_import_hot_modules() -> None:
+def test_package_source_does_not_import_ceho() -> None:
     offenders: list[str] = []
     for path in sorted(PACKAGE.rglob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
@@ -58,15 +58,15 @@ def test_worker_does_not_import_step_implementations() -> None:
     assert offenders == []
 
 
-def test_importing_the_package_does_not_load_hot() -> None:
+def test_importing_the_package_does_not_load_ceho() -> None:
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
             (
                 "import delibero.main, sys\n"
-                "names = [name for name in sys.modules if name == 'ceho.hot' "
-                "or name.startswith('ceho.hot.') or name == 'ceho.models']\n"
+                "names = [name for name in sys.modules if name == 'ceho' "
+                "or name.startswith('ceho.')]\n"
                 "print(names)\n"
                 "raise SystemExit(0 if not names else 1)\n"
             ),

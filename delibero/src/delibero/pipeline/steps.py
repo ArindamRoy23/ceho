@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 
 logger = get_logger(__name__)
 

@@ -93,7 +93,7 @@ def test_valid_settings_configure_logging_before_opening_the_database(
 
     assert run(_READY, bus=_EmptyBus(), max_iterations=1) == 0
     assert order == [
-        "configure:{'CEHO_LOG_LEVEL': 'INFO'}",
+        "configure:INFO",
         "engine:postgresql://delibero:secret@db/delibero",
         "iteration",
     ]

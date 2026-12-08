@@ -18,7 +18,7 @@ from typing import Protocol
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.pipeline.steps import claim_step
 from delibero.pipeline.vectorize.audio import AudioClients, ChunkStore, attach_audio
 from delibero.pipeline.vectorize.prepare import Item, prepare

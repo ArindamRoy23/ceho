@@ -516,7 +516,7 @@ def test_logs_carry_ids_and_attempt_count_without_payloads(
 
     done_logs = [record for record in caplog.records if record.message == "run finalized"]
     assert done_logs
-    fields = done_logs[-1].ceho_fields  # type: ignore[attr-defined]
+    fields = done_logs[-1].delibero_fields  # type: ignore[attr-defined]
     assert fields["bus_msg_id"] == 10
     assert fields["event_id"] == "evt-1"
     assert fields["project_id"] == _PROJECT

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.engine import Connection
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.pipeline.accept import ChunkPoints, accept_message
 from delibero.pipeline.steps import (
     ClaimedStep,

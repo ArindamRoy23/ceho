@@ -9,6 +9,7 @@ from datetime import datetime
 from uuid import uuid4
 
 import pytest
+from delibero.logging import reset_logging as reset_delibero_logging
 from dotenv import load_dotenv
 from sqlalchemy import Engine, Table, text
 from sqlalchemy.engine import Connection
@@ -23,6 +24,7 @@ def _reset_process_logging() -> Iterator[None]:
     """Drop handlers left by a test that called ``configure``."""
     yield
     reset_logging()
+    reset_delibero_logging()
 
 
 def as_table(model: type[Base]) -> Table:

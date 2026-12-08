@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.utils.values import identifier, instant, named_id, number, time_text
 
 logger = get_logger(__name__)

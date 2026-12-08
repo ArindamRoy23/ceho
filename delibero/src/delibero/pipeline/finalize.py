@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.pipeline.steps import ClaimedStep
 from delibero.utils.qdrant.store import StoreError
 

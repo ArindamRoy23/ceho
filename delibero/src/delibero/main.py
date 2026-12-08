@@ -8,7 +8,6 @@ import threading
 from collections.abc import Mapping
 from types import FrameType
 
-from ceho.logging import configure, get_logger
 from delibero.config import (
     INVALID_LOG_LEVEL,
     ConfigurationError,
@@ -16,6 +15,7 @@ from delibero.config import (
     log_level,
     process_environment,
 )
+from delibero.logging import configure, get_logger
 from delibero.pipeline.accept import ChunkPoints
 from delibero.pipeline.handlers import build_pipeline
 from delibero.pipeline.steps import reset_stale_claims
@@ -47,7 +47,7 @@ def run(
     except ConfigurationError:
         sys.stderr.write(INVALID_LOG_LEVEL + "\n")
         return 1
-    configure({"CEHO_LOG_LEVEL": level})
+    configure(level)
     try:
         settings = Settings.from_environment(source)
     except ConfigurationError as error:

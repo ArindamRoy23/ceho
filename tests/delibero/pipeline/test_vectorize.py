@@ -744,7 +744,7 @@ def test_logs_carry_ids_and_omit_the_quote(
 
     stored = [record for record in caplog.records if record.message == "point stored"]
     assert stored
-    fields = stored[-1].ceho_fields  # type: ignore[attr-defined]
+    fields = stored[-1].delibero_fields  # type: ignore[attr-defined]
     assert fields["event_id"] == "evt-1"
     assert fields["bus_msg_id"] == 10
     assert fields["session_id"] == "session-1"

@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 
 logger = get_logger(__name__)
 

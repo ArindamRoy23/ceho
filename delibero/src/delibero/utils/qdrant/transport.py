@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 from delibero.utils.qdrant.store import StoreError
 
 logger = get_logger(__name__)

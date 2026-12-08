@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.exc import SQLAlchemyError
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 
 logger = get_logger(__name__)
 
