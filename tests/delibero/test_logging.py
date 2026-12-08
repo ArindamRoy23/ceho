@@ -7,8 +7,13 @@ import logging
 import re
 
 import pytest
-from delibero.config import INVALID_LOG_LEVEL
-from delibero.logging import LoggingConfigurationError, configure, get_logger, reset_logging
+from delibero.logging import (
+    INVALID_LOG_LEVEL,
+    LoggingConfigurationError,
+    configure,
+    get_logger,
+    reset_logging,
+)
 
 _TS = r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$"
 
@@ -33,7 +38,7 @@ class _Unrendered:
 
 
 def test_default_level_is_info(capsys: pytest.CaptureFixture[str]) -> None:
-    configure("INFO")
+    configure({})
     get_logger("delibero.demo").debug("hidden detail", detail=_Unrendered())
     get_logger("delibero.demo").info("process started")
 
@@ -51,10 +56,23 @@ def test_configure_uses_the_argument_not_the_process_environment(
 ) -> None:
     monkeypatch.setenv("LOG_LEVEL", "DEBUG")
     monkeypatch.setenv("CEHO_LOG_LEVEL", "DEBUG")
-    configure("INFO")
+    configure({})
     get_logger("delibero.demo").debug("hidden detail", detail=_Unrendered())
 
     assert capsys.readouterr().err == ""
+
+
+def test_omitted_mapping_reads_the_process_level(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    configure()
+    get_logger("delibero.demo").debug("frame accepted", source_id="mic")
+
+    line = _line(capsys.readouterr().err, "frame accepted")
+    assert line["level"] == "DEBUG"
+    assert line["source_id"] == "mic"
 
 
 def test_configure_does_not_load_dotenv(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -62,7 +80,7 @@ def test_configure_does_not_load_dotenv(monkeypatch: pytest.MonkeyPatch) -> None
         raise AssertionError("configure loaded .env")
 
     monkeypatch.setattr("delibero.config.load_dotenv", fail)
-    configure("INFO")
+    configure({})
 
 
 @pytest.mark.parametrize("level", ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"])
@@ -70,7 +88,7 @@ def test_configured_level_emits_that_call(
     level: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    configure(f" {level} ")
+    configure({"LOG_LEVEL": f" {level} "})
     getattr(get_logger("delibero.demo"), level.lower())("level marker")
 
     line = _line(capsys.readouterr().err, "level marker")
@@ -78,13 +96,20 @@ def test_configured_level_emits_that_call(
 
 
 @pytest.mark.parametrize("value", ["", " ", "debug", "TRACE", "verbose"])
-def test_unknown_log_level_fails_clearly(value: str) -> None:
+def test_unknown_log_level_fails_clearly(
+    value: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reset_logging()
     with pytest.raises(LoggingConfigurationError, match=f"^{INVALID_LOG_LEVEL}$"):
-        configure(value)
+        configure({"LOG_LEVEL": value})
+    get_logger("delibero.demo").info("should stay quiet")
+
+    assert capsys.readouterr().err == INVALID_LOG_LEVEL + "\n"
 
 
 def test_json_line_sorts_fields_and_puts_exc_last(capsys: pytest.CaptureFixture[str]) -> None:
-    configure("INFO")
+    configure({})
     try:
         raise RuntimeError("bus down")
     except RuntimeError:
@@ -107,7 +132,7 @@ def test_json_line_sorts_fields_and_puts_exc_last(capsys: pytest.CaptureFixture[
 
 
 def test_child_logger_propagates_to_delibero(capsys: pytest.CaptureFixture[str]) -> None:
-    configure("INFO")
+    configure({})
     logging.getLogger("delibero.main").info("process ready")
 
     line = _line(capsys.readouterr().err, "process ready")
@@ -116,7 +141,7 @@ def test_child_logger_propagates_to_delibero(capsys: pytest.CaptureFixture[str])
 
 
 def test_library_loggers_use_the_same_line(capsys: pytest.CaptureFixture[str]) -> None:
-    configure("INFO")
+    configure({})
     logging.getLogger("sqlalchemy.engine").info("sql ready")
     logging.getLogger("LiteLLM").info("embed ready")
 
@@ -142,7 +167,7 @@ def test_hot_configure_does_not_format_delibero_logs(capsys: pytest.CaptureFixtu
 
 
 def test_reset_logging_removes_the_handler(capsys: pytest.CaptureFixture[str]) -> None:
-    configure("INFO")
+    configure({})
     reset_logging()
     get_logger("delibero.demo").info("after reset")
 

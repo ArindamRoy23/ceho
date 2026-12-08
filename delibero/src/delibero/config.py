@@ -1,9 +1,9 @@
 """Settings for the Delibero process.
 
 The process reads ``DELIBERO_DATABASE_URL``, the embedding model id, the
-prompt version, the LLM model id, the tenant id, the bus URL, and
-``LOG_LEVEL``. It has no setting that selects the producer's database, a
-sparse encoder, or object storage.
+prompt version, the LLM model id, the tenant id, and the bus URL. ``LOG_LEVEL``
+is read by ``delibero.logging``. This module has no setting that selects the
+producer's database, a sparse encoder, or object storage.
 """
 
 from __future__ import annotations
@@ -16,8 +16,6 @@ from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
-LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
-INVALID_LOG_LEVEL = "LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL"
 DEFAULT_POLL_INTERVAL_SECONDS = 1.0
 
 
@@ -76,14 +74,6 @@ class Settings:
             llm_model_id=_required(source, "DELIBERO_LLM_MODEL"),
             poll_interval_seconds=_poll_interval(source),
         )
-
-
-def log_level(environment: Mapping[str, str]) -> str:
-    """Return a standard level name, defaulting to INFO when unset."""
-    name = environment.get("LOG_LEVEL", "INFO").strip()
-    if name not in LOG_LEVELS:
-        raise ConfigurationError(INVALID_LOG_LEVEL)
-    return name
 
 
 def _required(environment: Mapping[str, str], name: str) -> str:

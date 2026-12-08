@@ -3,19 +3,12 @@
 from __future__ import annotations
 
 import signal
-import sys
 import threading
 from collections.abc import Mapping
 from types import FrameType
 
-from delibero.config import (
-    INVALID_LOG_LEVEL,
-    ConfigurationError,
-    Settings,
-    log_level,
-    process_environment,
-)
-from delibero.logging import configure, get_logger
+from delibero.config import ConfigurationError, Settings, process_environment
+from delibero.logging import LoggingConfigurationError, configure, get_logger
 from delibero.pipeline.accept import ChunkPoints
 from delibero.pipeline.handlers import build_pipeline
 from delibero.pipeline.steps import reset_stale_claims
@@ -43,11 +36,9 @@ def run(
     """
     source = process_environment(environment)
     try:
-        level = log_level(source)
-    except ConfigurationError:
-        sys.stderr.write(INVALID_LOG_LEVEL + "\n")
+        configure(source)
+    except LoggingConfigurationError:
         return 1
-    configure(level)
     try:
         settings = Settings.from_environment(source)
     except ConfigurationError as error:

@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from delibero.config import INVALID_LOG_LEVEL
+from delibero.logging import INVALID_LOG_LEVEL
 from delibero.main import run
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -93,7 +93,7 @@ def test_valid_settings_configure_logging_before_opening_the_database(
 
     assert run(_READY, bus=_EmptyBus(), max_iterations=1) == 0
     assert order == [
-        "configure:INFO",
+        f"configure:{_READY}",
         "engine:postgresql://delibero:secret@db/delibero",
         "iteration",
     ]
@@ -157,7 +157,7 @@ def test_missing_database_url_exits_before_a_socket(
 
 
 @pytest.mark.parametrize("value", ["debug", "TRACE", ""])
-def test_unknown_log_level_exits_before_configure_or_the_database(
+def test_unknown_log_level_exits_before_the_database(
     value: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -165,7 +165,6 @@ def test_unknown_log_level_exits_before_configure_or_the_database(
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("startup continued after a bad log level")
 
-    monkeypatch.setattr("delibero.main.configure", fail)
     monkeypatch.setattr("delibero.main.create_database_engine", fail)
 
     assert run({"LOG_LEVEL": value, "DELIBERO_DATABASE_URL": _READY["DELIBERO_DATABASE_URL"]}) == 1

@@ -7,10 +7,8 @@ from pathlib import Path
 import pytest
 from delibero.config import (
     DEFAULT_POLL_INTERVAL_SECONDS,
-    INVALID_LOG_LEVEL,
     ConfigurationError,
     Settings,
-    log_level,
     process_environment,
 )
 
@@ -164,16 +162,6 @@ def test_explicit_mapping_does_not_load_dotenv(monkeypatch: pytest.MonkeyPatch) 
 
     with pytest.raises(ConfigurationError, match="DELIBERO_DATABASE_URL must be configured"):
         Settings.from_environment({})
-
-
-def test_log_level_defaults_to_info() -> None:
-    assert log_level({}) == "INFO"
-
-
-@pytest.mark.parametrize("value", ["debug", "TRACE", ""])
-def test_unknown_log_level_names_the_allowed_set(value: str) -> None:
-    with pytest.raises(ConfigurationError, match=f"^{INVALID_LOG_LEVEL}$"):
-        log_level({"LOG_LEVEL": value})
 
 
 def _environment(**overrides: str) -> dict[str, str]:
