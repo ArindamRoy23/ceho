@@ -5,7 +5,6 @@ description = "Cited reports, answers, and votes from published conversations"
 requires-python = ">=3.10"
 dependencies = [
     "alembic>=1.20.1",
-    "ceho",
     "litellm>=1.112.1",
     "psycopg[binary]>=3.3.6",
     "pydantic-ai-litellm>=0.2.8",
@@ -16,9 +15,6 @@ dependencies = [
 
 [project.scripts]
 delibero = "delibero.main:main"
-
-[tool.uv.sources]
-ceho = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

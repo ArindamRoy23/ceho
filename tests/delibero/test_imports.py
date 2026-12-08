@@ -1,4 +1,4 @@
-"""The Delibero package does not import the live session runtime."""
+"""The Delibero package does not import ceho."""
 
 from __future__ import annotations
 
@@ -9,10 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "delibero" / "src" / "delibero"
-FORBIDDEN = ("ceho.hot", "ceho.models")
+FORBIDDEN = ("ceho",)
 
 
-def test_package_source_does_not_import_hot_modules() -> None:
+def test_package_source_does_not_import_ceho() -> None:
     offenders: list[str] = []
     for path in sorted(PACKAGE.rglob("*.py")):
         tree = ast.parse(path.read_text(), filename=str(path))
@@ -24,15 +24,49 @@ def test_package_source_does_not_import_hot_modules() -> None:
     assert offenders == []
 
 
-def test_importing_the_package_does_not_load_hot() -> None:
+def test_utils_does_not_import_pipeline_main_or_config() -> None:
+    forbidden = ("delibero.pipeline", "delibero.main", "delibero.config")
+    offenders: list[str] = []
+    for path in sorted((PACKAGE / "utils").rglob("*.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            module = _imported_module(node)
+            if module is not None and any(
+                module == name or module.startswith(name + ".") for name in forbidden
+            ):
+                line = getattr(node, "lineno", 0)
+                offenders.append(f"{path.relative_to(ROOT)}:{line}:{module}")
+    assert offenders == []
+
+
+def test_worker_does_not_import_step_implementations() -> None:
+    forbidden = (
+        "delibero.pipeline.vectorize",
+        "delibero.pipeline.memory",
+        "delibero.pipeline.finalize",
+    )
+    path = PACKAGE / "pipeline" / "worker.py"
+    tree = ast.parse(path.read_text(), filename=str(path))
+    offenders: list[str] = []
+    for node in ast.walk(tree):
+        module = _imported_module(node)
+        if module is not None and any(
+            module == name or module.startswith(name + ".") for name in forbidden
+        ):
+            line = getattr(node, "lineno", 0)
+            offenders.append(f"{path.relative_to(ROOT)}:{line}:{module}")
+    assert offenders == []
+
+
+def test_importing_the_package_does_not_load_ceho() -> None:
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
             (
                 "import delibero.main, sys\n"
-                "names = [name for name in sys.modules if name == 'ceho.hot' "
-                "or name.startswith('ceho.hot.') or name == 'ceho.models']\n"
+                "names = [name for name in sys.modules if name == 'ceho' "
+                "or name.startswith('ceho.')]\n"
                 "print(names)\n"
                 "raise SystemExit(0 if not names else 1)\n"
             ),

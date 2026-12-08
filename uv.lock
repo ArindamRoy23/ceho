@@ -1199,7 +1199,6 @@ version = "0.1.0"
 source = { editable = "delibero" }
 dependencies = [
     { name = "alembic" },
-    { name = "ceho" },
     { name = "litellm" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-ai-litellm" },
@@ -1213,7 +1212,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
-    { name = "ceho", editable = "." },
     { name = "litellm", specifier = ">=1.112.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
     { name = "pydantic-ai-litellm", specifier = ">=0.2.8" },

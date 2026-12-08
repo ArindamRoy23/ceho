@@ -21,6 +21,19 @@ INVALID_LOG_LEVEL = "LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL"
 DEFAULT_POLL_INTERVAL_SECONDS = 1.0
 
 
+def process_environment(environment: Mapping[str, str] | None = None) -> Mapping[str, str]:
+    """Return an explicit mapping, or the process environment after loading ``.env``.
+
+    This is the only ``load_dotenv`` call in the package. An explicit mapping
+    is used as given and does not load ``.env``. Names already set in the
+    process stay in place.
+    """
+    if environment is not None:
+        return environment
+    load_dotenv()
+    return os.environ
+
+
 class ConfigurationError(ValueError):
     """Raised when required Delibero configuration is absent or invalid."""
 
@@ -49,12 +62,10 @@ class Settings:
         """Build settings from an explicit mapping or the process environment.
 
         An explicit mapping is used as given and does not load ``.env``.
+        With no mapping, :func:`process_environment` loads ``.env`` once for
+        this call.
         """
-        if environment is None:
-            load_dotenv()
-            source: Mapping[str, str] = os.environ
-        else:
-            source = environment
+        source = process_environment(environment)
         return cls(
             database_url=_database_url(source),
             embedding_model_id=_required(source, "DELIBERO_EMBEDDING_MODEL_ID"),

@@ -17,7 +17,7 @@ from <package>.logging import get_logger
 logger = get_logger(__name__)
 ```
 
-That import is the only logger used in application code and in tests. Bind it once at module scope. Pass `__name__` so the `logger` field is the module path.
+That import is the only logger used in application code and in tests. Bind it once at module scope. Pass `__name__` so the `logger` field is the module path. Hot imports `ceho.logging`. Delibero imports `delibero.logging`. A process does not import the other process's logger.
 
 `configure` is the only place that sets the level, the handler, and the format. Each process entrypoint calls it once before other work. Other modules leave the handler alone.
 

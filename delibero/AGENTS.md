@@ -1,14 +1,14 @@
 # Delibero
 
-Workspace member for the cold product. Dependencies only this package uses live in `delibero/pyproject.toml`. It depends on the root package for `ceho.logging`.
+Workspace member for the cold product. Dependencies only this package uses live in `delibero/pyproject.toml`. It does not depend on the root package.
 
-Do not import `ceho.hot` or `ceho.models`. Do not query `ceho_core`. Mapped classes have no foreign key to a producer table.
+Do not import `ceho`. Do not query `ceho_core`. Mapped classes have no foreign key to a producer table.
 
-The console script is `delibero` (`delibero.main:main`). That entrypoint calls `configure` once before other work. Import the logger as `from ceho.logging import get_logger`.
+The console script is `delibero` (`delibero.main:main`). That entrypoint calls `configure` once before other work. Import the logger as `from delibero.logging import get_logger`.
 
 ## Schema
 
-Mapped classes in `src/delibero/models.py` are the source of truth. Control-plane tables live in the `delibero` schema. Feature schemas are `delibero_topic`, `delibero_ask`, and `delibero_vote`.
+Mapped classes in `src/delibero/pipeline/models.py` are the source of truth. Control-plane tables live in the `delibero` schema. Feature schemas are `delibero_topic`, `delibero_ask`, and `delibero_vote`.
 
 This package has its own Alembic history at `delibero/alembic`. Versions are recorded in `delibero.alembic_version`. Apply with:
 
