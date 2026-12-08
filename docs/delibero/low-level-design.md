@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, and the finalize step. Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, and the access gate. Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -39,7 +39,7 @@ A driver error is logged as `database check failed` with the exception class nam
 
 The entrypoint calls `delibero.logging.configure` once with that mapping, before settings or the engine. `configure` reads `LOG_LEVEL` and sets the process-global level. It does not read `CEHO_LOG_LEVEL` and does not load `.env`. Unset means `INFO`. `debug`, `TRACE`, and an empty value are written to stderr by `configure` as `LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR, or CRITICAL`. The handler is not installed, and the entrypoint returns 1 before settings or the database.
 
-`configure` writes one stderr JSON line and attaches that handler to the `delibero` logger, SQLAlchemy, and LiteLLM. A child logger such as `delibero.main` propagates to `delibero`. Hot's `configure` does not attach `delibero`. This process has no degraded path yet, so it has no WARNING. An unreachable database is ERROR in the checker, because that function returns the failure to its caller, and CRITICAL in the entrypoint, because the process exits.
+`configure` writes one stderr JSON line and attaches that handler to the `delibero` logger, SQLAlchemy, and LiteLLM. A child logger such as `delibero.main` propagates to `delibero`. Hot's `configure` does not attach `delibero`. A retried vectorize item, an audio failure, and an access denial are WARNING. An unreachable database is ERROR in the checker, because that function returns the failure to its caller, and CRITICAL in the entrypoint, because the process exits.
 
 ## The control-plane schema
 
@@ -192,6 +192,16 @@ The attempt budget for a retryable step is 5 (`MAX_ATTEMPTS = 5`). `claim_retrya
 
 Logs on this path carry `bus_msg_id`, `event_id`, `project_id`, and `attempt_count`, and omit point payloads.
 
+## Access enforcement
+
+`delibero.access` enforces project access strictly from the verified login presentation hot supplies on each request (`PresentedPrincipal`). Delibero has no user table, no membership table, and no foreign key to hot's account schema. `principal.removed` and `membership.changed` bus events run through `new` and `finalize` so `latest_bus_msg_id` can advance, without creating any access row or modifying stored feature records.
+
+`require_project_access(principal, *, tenant_id, project_id)` verifies that the presentation is present, not marked `removed`, carries non-empty `tenant_id` and `hot_user_id`, matches the target `tenant_id`, and maps `project_id` to `True` in `project_memberships`. On success it returns an immutable `AuthorizedCaller` containing only the presented ids.
+
+`guarded_entrypoint` wraps every topic, Ask, and vote handler so `require_project_access` runs before any store read or write, strips any spoofed `hot_user_id`, `user_id`, `tenant_id`, `project_id`, or `member` keys from the request body, and maps both `AccessDenied` and `ResourceNotFound` to the identical `DenialResponse(status_code=404, body={"detail": "not found"})` with no document, quote, score, or bus id. `assert_entrypoints_guarded` verifies that feature routes are wrapped by the gate.
+
+Denial logs record `project_id` and `hot_user_id` at WARNING and omit document or quote content.
+
 ## What this slice does not decide
 
-Removal filters, access checks, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
+Removal filters, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
