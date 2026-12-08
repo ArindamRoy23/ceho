@@ -9,31 +9,28 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from delibero.db import create_database_engine
-from delibero.ingest import accept_message
-from delibero.qdrant import (
+from delibero.pipeline.accept import accept_message
+from delibero.pipeline.vectorize.audio import AudioClients
+from delibero.pipeline.vectorize.pipeline import TextClients, named_vector_map
+from delibero.utils.db import create_database_engine
+from delibero.utils.embeddings import Embedded, EmbedError
+from delibero.utils.qdrant.store import (
+    ChunkPoint,
     QdrantChunkStore,
+    StoreError,
+    chunk_point_id,
     chunks_collection_spec,
     quote_index_body,
     quote_index_path,
     update_vectors_path,
     upsert_path,
 )
-from delibero.vectorize import (
-    AudioClients,
-    ChunkPoint,
-    Embedded,
-    EmbedError,
-    StoreError,
-    TextClients,
-    chunk_point_id,
-    named_vector_map,
-)
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-ROOT = Path(__file__).resolve().parents[2]
-VECTORIZE = ROOT / "delibero" / "src" / "delibero" / "vectorize.py"
+ROOT = Path(__file__).resolve().parents[3]
+VECTORIZE = ROOT / "delibero" / "src" / "delibero" / "pipeline" / "vectorize" / "pipeline.py"
+AUDIO = ROOT / "delibero" / "src" / "delibero" / "pipeline" / "vectorize" / "audio.py"
 _TENANT = "tenant-1"
 _QUOTE = "the quoted turn"
 _MODEL = "text-model"
@@ -243,10 +240,10 @@ def test_unacknowledged_upsert_is_not_stored() -> None:
 
 
 def test_text_clients_do_not_carry_storage_credentials() -> None:
-    source = VECTORIZE.read_text()
-    tree = ast.parse(source)
+    tree = ast.parse(VECTORIZE.read_text())
+    audio_tree = ast.parse(AUDIO.read_text())
     client = _class_fields(tree, "TextClients")
-    audio = _class_fields(tree, "AudioClients")
+    audio = _class_fields(audio_tree, "AudioClients")
 
     assert "media" not in client
     assert "credentials" not in client
@@ -367,9 +364,9 @@ def test_batch_embeds_two_sessions_in_one_call(migrated_database: str) -> None:
         tenant_id="tenant-2",
         project_id="project-2",
         session_id="session-2",
-        turn_id="4",
+        turn_index=4,
         text="another turn",
-        speaker="9",
+        session_speaker_id=9,
     )
     try:
         with engine.connect() as connection:
@@ -680,10 +677,10 @@ def test_payload_identity_must_match_the_run(
     "overrides",
     [
         {"text": "   "},
-        {"speaker": "  "},
-        {"turn_id": ""},
+        {"session_speaker_id": "  "},
+        {"turn_index": ""},
         {"session_id": ""},
-        {"start": "2026-10-31T09:00:02Z", "end": "2026-10-31T09:00:01Z"},
+        {"start_at": "2026-10-31T09:00:02Z", "end_at": "2026-10-31T09:00:01Z"},
     ],
 )
 def test_invalid_turn_writes_no_point(migrated_database: str, overrides: dict[str, object]) -> None:
@@ -737,7 +734,7 @@ def test_logs_carry_ids_and_omit_the_quote(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     engine = create_database_engine(migrated_database)
-    caplog.set_level(logging.DEBUG, logger="delibero.vectorize")
+    caplog.set_level(logging.DEBUG, logger="delibero.pipeline.vectorize")
     try:
         with engine.connect() as connection:
             _accept(connection, _message())
@@ -747,7 +744,7 @@ def test_logs_carry_ids_and_omit_the_quote(
 
     stored = [record for record in caplog.records if record.message == "point stored"]
     assert stored
-    fields = stored[-1].ceho_fields  # type: ignore[attr-defined]
+    fields = stored[-1].delibero_fields  # type: ignore[attr-defined]
     assert fields["event_id"] == "evt-1"
     assert fields["bus_msg_id"] == 10
     assert fields["session_id"] == "session-1"
@@ -765,7 +762,7 @@ def vectorize_turns(
     media: MemoryMedia | None = None,
     scale: float = 1.0,
 ) -> None:
-    from delibero.vectorize import vectorize
+    from delibero.pipeline.vectorize.pipeline import vectorize
 
     clients = TextClients(
         embedder=embedder or FixedEmbedder(scale=scale),
@@ -799,11 +796,11 @@ class _NoChunks:
 
 def _message(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
-        "turn_id": "18",
-        "speaker": "7",
+        "turn_index": 18,
+        "session_speaker_id": 7,
         "text": _QUOTE,
-        "start": "2026-10-31T09:00:00Z",
-        "end": "2026-10-31T09:00:01Z",
+        "start_at": "2026-10-31T09:00:00Z",
+        "end_at": "2026-10-31T09:00:01Z",
     }
     message: dict[str, object] = {
         "bus_msg_id": 10,
@@ -886,7 +883,7 @@ def _row_counts(connection: Connection) -> tuple[int, int, int]:
 
 
 def _claim_next_name(connection: Connection) -> str | None:
-    from delibero.ingest import claim_next
+    from delibero.pipeline.steps import claim_next
 
     claimed = claim_next(connection)
     if claimed is None:

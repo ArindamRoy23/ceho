@@ -1,8 +1,8 @@
 # Local development only. PostgreSQL is a provisional database. The image is
 # Postgres 16 with the pgmq extension installed. Alembic runs CREATE EXTENSION
 # pgmq. MinIO is the local S3 API for media objects; cloud deployment uses the
-# same bucket URI with CEHO_S3_ENDPOINT_URL unset. Vector store and cache are
-# absent.
+# same bucket URI with CEHO_S3_ENDPOINT_URL unset. Qdrant is the local vector
+# store. Cache is absent.
 services:
   app:
     build:
@@ -18,6 +18,8 @@ services:
         condition: service_healthy
       minio-init:
         condition: service_completed_successfully
+      qdrant:
+        condition: service_healthy
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://ceho:ceho@postgres:5432/ceho}
       UV_PROJECT_ENVIRONMENT: /home/vscode/.venv
@@ -82,6 +84,20 @@ services:
         done
     restart: "no"
 
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    restart: unless-stopped
+    ports:
+      - "${QDRANT_HOST_PORT:-6333}:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
 volumes:
   postgres-data:
   minio-data:
+  qdrant-data:

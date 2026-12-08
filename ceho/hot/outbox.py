@@ -15,7 +15,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from ceho.hot.config import ConfigurationError
 from ceho.logging import get_logger
-from ceho.models import Base, OutboxEvent
+from ceho.models import Base, OutboxEvent, Session
 
 logger = get_logger(__name__)
 
@@ -41,6 +41,7 @@ class EventEnvelope:
     event_type: str
     tenant_id: int
     session_id: int
+    project_id: str
     sequence: int
     occurred_at: datetime
     payload: Mapping[str, object]
@@ -201,6 +202,7 @@ def _message_body(envelope: EventEnvelope) -> dict[str, object]:
         "event_type": envelope.event_type,
         "tenant_id": envelope.tenant_id,
         "session_id": envelope.session_id,
+        "project_id": envelope.project_id,
         "sequence": envelope.sequence,
         "occurred_at": envelope.occurred_at.isoformat(),
         "payload": dict(envelope.payload),
@@ -212,7 +214,13 @@ def _envelope_from_message(body: object) -> EventEnvelope:
         raise EventQueueError("queue message is not an object")
     payload = body.get("payload")
     occurred_at = body.get("occurred_at")
-    if not isinstance(payload, dict) or not isinstance(occurred_at, str):
+    project_id = body.get("project_id")
+    if (
+        not isinstance(payload, dict)
+        or not isinstance(occurred_at, str)
+        or not isinstance(project_id, str)
+        or not project_id.strip()
+    ):
         raise EventQueueError("queue message is missing its envelope")
     return EventEnvelope(
         event_id=int(body["event_id"]),
@@ -220,6 +228,7 @@ def _envelope_from_message(body: object) -> EventEnvelope:
         event_type=str(body["event_type"]),
         tenant_id=int(body["tenant_id"]),
         session_id=int(body["session_id"]),
+        project_id=project_id.strip(),
         sequence=int(body["sequence"]),
         occurred_at=datetime.fromisoformat(occurred_at),
         payload=payload,
@@ -266,13 +275,25 @@ def insert_outbox_event(
     sequence: int,
     payload: Mapping[str, object],
 ) -> int:
-    """Insert one pending outbox row. The caller owns the transaction."""
+    """Insert one pending outbox row. The caller owns the transaction.
+
+    ``project_id`` is the session's ``channel_id`` as text, copied now so a
+    later publish does not read the session again.
+    """
+    sessions = _table(Session)
+    channel_id = connection.execute(
+        select(sessions.c.channel_id).where(
+            sessions.c.tenant_id == tenant_id,
+            sessions.c.session_id == session_id,
+        )
+    ).scalar_one()
     outbox = _table(OutboxEvent)
     event_id = connection.execute(
         insert(outbox)
         .values(
             tenant_id=tenant_id,
             session_id=session_id,
+            project_id=str(channel_id),
             event_type=event_type,
             schema_version=SCHEMA_VERSION,
             sequence=sequence,
@@ -383,6 +404,7 @@ class DatabaseOutboxStore:
                 outbox.c.event_id,
                 outbox.c.tenant_id,
                 outbox.c.session_id,
+                outbox.c.project_id,
                 outbox.c.event_type,
                 outbox.c.schema_version,
                 outbox.c.sequence,
@@ -422,6 +444,7 @@ class DatabaseOutboxStore:
                 event_type=str(row["event_type"]),
                 tenant_id=int(row["tenant_id"]),
                 session_id=int(row["session_id"]),
+                project_id=str(row["project_id"]),
                 sequence=int(row["sequence"]),
                 occurred_at=row["created_at"],
                 payload=payload,

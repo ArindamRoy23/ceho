@@ -9,7 +9,7 @@ Create Date: 2026-12-01 15:50:00.000000
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from delibero.models import (
+from delibero.pipeline.models import (
     FEATURE_SCHEMAS,
     SET_UPDATED_AT_FUNCTION,
     updated_at_trigger_statements,

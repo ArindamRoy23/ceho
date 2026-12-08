@@ -551,6 +551,7 @@ class OutboxEvent(Timestamped, Base):
         ),
         CheckConstraint("schema_version >= 1", name="outbox_events_schema_version_check"),
         CheckConstraint("sequence >= 0", name="outbox_events_sequence_check"),
+        CheckConstraint("btrim(project_id) <> ''", name="outbox_events_project_id_check"),
         CheckConstraint("attempt_count >= 0", name="outbox_events_attempt_count_check"),
         CheckConstraint(
             "publication_status IN ('pending', 'published', 'failed')",
@@ -583,6 +584,7 @@ class OutboxEvent(Timestamped, Base):
     event_id: Mapped[int] = _identity()
     tenant_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     session_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    project_id: Mapped[str] = mapped_column(Text, nullable=False)
     event_type: Mapped[str] = mapped_column(Text, nullable=False)
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
     sequence: Mapped[int] = mapped_column(BigInteger, nullable=False)

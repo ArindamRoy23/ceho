@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from delibero.db import create_database_engine
 from delibero.main import run
+from delibero.utils.db import create_database_engine
 from sqlalchemy import Engine, text
 from sqlalchemy.engine import Connection, make_url
 from sqlalchemy.exc import DBAPIError, IntegrityError
@@ -222,6 +223,8 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
         .set(username=_ROLE, password=_ROLE_PASSWORD)
         .render_as_string(hide_password=False)
     )
+    stop = threading.Event()
+    stop.set()
     assert (
         run(
             {
@@ -229,7 +232,12 @@ def test_runtime_role_cannot_read_a_producer_schema(delibero_database: str) -> N
                 "DELIBERO_DATABASE_URL": runtime_url,
                 "DELIBERO_EMBEDDING_MODEL_ID": "text-model",
                 "DELIBERO_PROMPT_VERSION": "prompt-1",
-            }
+                "DELIBERO_TENANT_ID": "tenant-1",
+                "DELIBERO_BUS_URL": "pgmq://ceho",
+                "DELIBERO_QDRANT_URL": "http://qdrant:6333",
+                "DELIBERO_LLM_MODEL": "openrouter/anthropic/claude-3.5-sonnet",
+            },
+            stop_event=stop,
         )
         == 0
     )

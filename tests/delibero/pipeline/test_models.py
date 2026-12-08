@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
-from delibero.models import FEATURE_SCHEMAS, SCHEMA, SCHEMAS, Base, IngestRun, IngestStep, Project
+from delibero.pipeline.models import (
+    FEATURE_SCHEMAS,
+    SCHEMA,
+    SCHEMAS,
+    Base,
+    IngestRun,
+    IngestStep,
+    Project,
+)
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Table, UniqueConstraint
 
 
