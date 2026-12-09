@@ -12,12 +12,10 @@
 - [6. Stores](#6-stores)
 - [7. Memory](#7-memory)
 - [8. Topics](#8-topics)
-  - [Tables](#tables)
-  - [What the report has processed](#what-the-report-has-processed)
-  - [The sentence list](#the-sentence-list)
-  - [What the agent reads](#what-the-agent-reads)
-  - [What the agent writes](#what-the-agent-writes)
-  - [Run state and validation](#run-state-and-validation)
+  - [Modes](#modes)
+  - [The poller and the fingerprint](#the-poller-and-the-fingerprint)
+  - [Router and editor](#router-and-editor)
+  - [The document](#the-document)
   - [Citations](#citations)
 - [9. Ask](#9-ask)
 - [10. Removal](#10-removal)
@@ -68,7 +66,7 @@ Ask and the topic agent are not stages of this pipeline. They wake on their own 
 
 `delibero.project.latest_bus_msg_id` is the greatest bus message id whose run for that project has reached `done`. Finalize advances it when this run's id is greater. A message still in `new`, `vectorize`, or `memory` does not move it.
 
-An answer, a vote, or a report stores the bus id it consumed. The record is behind when the project's latest id is greater. The record stays as written. A feature reads only points with `ready = true`.
+An answer or a vote stores the bus id it consumed. That record is behind when the project's latest id is greater, and it stays as written. A topic report does not store a bus id. The last completed topic run stores the id it judged, and opening any report compares that id with the project's latest id. A feature reads only points with `ready = true`.
 
 ## 5. Chunks and the vectorizer
 
@@ -179,179 +177,55 @@ Memory for one session runs in producer sequence, so the previous turn's memory 
 
 ## 8. Topics
 
-A topic belongs to a project. A report belongs to one topic, and each edit inserts a new report row. Earlier rows stay. That sequence is how the report developed.
+A topic belongs to a project and covers every session in it. A person reads one current document. Each edit inserts a new report row. Earlier rows stay. The person does not edit the prose and does not refresh the report.
 
-The topic row and the report row live in `delibero_topic`. The topic row holds the current document, a JSON value. The report row holds the operations that produced that version and the bus message id described below. The document and the report row commit in one transaction. A crash leaves the previous document in place.
+The poller writes the editions. Two agents split that work. The router assigns new session memories to topics. The editor of one topic turns that assignment into operations. The server applies the operations to the document. The tables, the document JSON, and the tool calls are in the [low-level design](low-level-design.md).
 
-The wake-up is a policy. A change in the project's latest bus id, a person asking, or another rule can start a run. The policy does not choose the slice. Opening a subject inserts the topic and its first report.
+### Modes
 
-### Tables
+The project has one mode. The mode chooses the catalog the router sees and whether it may open a subject.
 
-Both tables are in `delibero_topic`. `project_id` references `delibero.project`. Sentences and citations stay inside the document JSON. A report does not store the events it walked.
+| Mode | Catalog | What the router may return |
+| --- | --- | --- |
+| `strict` | Subjects a person named | Those topic ids |
+| `loose` | Subjects a person named, and subjects the router has already opened | Those topic ids, and a new subject |
+| `agent` | Subjects the router has already opened | Those topic ids, and a new subject |
 
-`topic` is the subject and the current document.
+A person naming a subject inserts an empty topic and does not call the model. A mode change leaves existing rows in place. In `strict`, a subject the router opened earlier stays stored and leaves the catalog.
 
-| Field | |
-| --- | --- |
-| `id` | uuid, primary key |
-| `project_id` | text, references `delibero.project` |
-| `tenant_id` | text |
-| `subject` | text |
-| `document` | jsonb, the linked list in section 8 |
-| `latest_bus_msg_id` | bigint, the high water of the current document. Null only before the first report commits |
-| `created_at` | timestamptz |
+### The poller and the fingerprint
 
-`report` is one edit. Rows are inserted, never updated.
+The poller is the only writer. It wakes after a quiet period once the project's latest finished bus id is greater than the fingerprint of the last completed topic run.
 
-| Field | |
-| --- | --- |
-| `id` | uuid, primary key |
-| `topic_id` | uuid, references `topic` |
-| `latest_bus_msg_id` | bigint, the highest bus message id this edit walked |
-| `operations` | jsonb, the operations that produced this edit |
-| `snapshot` | jsonb, null. A full copy of `document` every so often, so replay does not walk every operation |
-| `created_at` | timestamptz |
+That fingerprint is one bus id on the run, not a field on the topic. Opening a report compares the two ids in that request. A greater project id means every topic in the project is behind. No completed run means the same. A run that has not finished does not count. The fingerprint is written after the router and every editor in that run have finished. A crash leaves the previous fingerprint, and the next poll retries the same delta.
 
-The topic row and the new report row commit together. `topic.latest_bus_msg_id` is set to the new report's `latest_bus_msg_id` in that transaction. The report is behind when `delibero.project.latest_bus_msg_id` is greater than `topic.latest_bus_msg_id`.
+A topic the router does not name is current once the run completes. A topic created after the run stays empty until a later run, and that run only sees memories newer than the fingerprint.
 
-### What the report has processed
+The run reads ready session memories for this project whose bus id is greater than the last fingerprint. It skips other projects. It does not move the fingerprint past a message for this project whose pipeline has not finished.
 
-The bus is one queue for every project. It assigns an increasing message id when it accepts a message, and it retains the message after the listener has read it. That id is not a hot turn id. A hot UUID does not order the queue.
+### Router and editor
 
-Each report stores the highest bus message id it has walked. The walk includes messages for other projects, which are skipped. The report is behind when `delibero.project.latest_bus_msg_id` is greater than `topic.latest_bus_msg_id`. The two ids being equal means no finished message for this project is newer than the document.
+The router does not see a report. It sees the mode, the catalog as topic id and subject, and the new session memories. It returns assignments only. An entry names an existing topic id, or a new subject, and the memory ids that belong with it. It does not say how the document should change. A topic left out of the list gets no editor. The same memory id may be assigned to more than one topic. In `strict`, a new subject is rejected. The server inserts an empty topic for a new subject before the editor runs.
 
-The delta is the retained messages whose id is greater than the stored id and whose project is this one. Messages at or below the stored id are not loaded. The agent also receives the current report markdown.
+Editors for different topics run in parallel after the routing list is stored. One editor sees one topic. Its input is that document, the memories named for it, and the session ids those memories belong to. It does not see the rest of the project's sessions or the router's prompt. It returns operations. The server writes the links.
 
-```text
-100  project 1   j     report stores 100
-101  project 2   …
-102  project 1   k
-103  project 2   …
-104  project 1   l
-105  project 1   m
-```
+One editor runs at a time on a topic. A second writer waits.
 
-The project's highest id is `105`, which is greater than `100`, so the report is behind. The run reads `102`, `104`, and `105`. It skips `101` and `103`. The new report stores `105`.
+### The document
 
-The stored id does not move past a message for this project whose pipeline has not finished. If `k` is still being memorized, the report stays at `100` and the next run reads `k` again. The first report has no stored id, so its delta is every retained message for the project.
+The document is a doubly linked list of blocks. Each block is a doubly linked list of sentences. The first and last node of each list have a null link on the outer side.
 
-### The sentence list
+A block has a stable id. It can be added, removed, or moved. A sentence has a stable id. Its text and its citations can be updated, and the id stays. The editor never writes `prev` or `next`. The server does, and it stamps each change.
 
-The document is a doubly linked list. Order is the walk from `head` through `next`. The client renders that walk as markdown.
+The client walks the blocks and, inside each block, the sentences. It renders that walk as markdown and strips the ids.
 
-```json
-{
-  "head": "b1",
-  "sentences": {
-    "b1": {
-      "markdown": "{@speaker:7} and {@speaker:8} disagree on the proposed plan changes.",
-      "prev": null,
-      "next": "b2",
-      "citations": [{ "kind": "session_memory", "id": "mem-18" }]
-    },
-    "b2": {
-      "markdown": "The group has not settled the timeline.",
-      "prev": "b1",
-      "next": null,
-      "citations": []
-    }
-  }
-}
-```
-
-`insert_after` points the named sentence's `next` at the new sentence, and the new sentence's `next` at whatever followed. `remove` joins the neighbors of that id. An update touches one node. The agent never writes `prev` or `next`.
-
-### What the agent reads
-
-The agent reads the report as markdown in list order, with a sentence id on each paragraph. It does not receive `prev`, `next`, or the citations already stored.
-
-```markdown
-{#b1} {@speaker:7} and {@speaker:8} disagree on the proposed plan changes.
-
-{#b2} The group has not settled the timeline.
-```
-
-When that markdown fits in the context budget, it is the whole report. When it does not, the first read is the heading outline and the sentence ids under each heading. The agent then opens the sections it will change, as the same markdown. The client strips the sentence ids and renders the markdown.
-
-A person is written as `{@speaker:<session_speaker_id>}`. The agent uses that token for someone mentioned in a turn. It does not write a display name. The stored markdown keeps the token. When hot has linked that speaker to a person, the client fills the name in at render time. Until then, the client shows the speaker as unnamed. Delibero does not read hot's account tables to make the substitution. A token whose speaker was not on a turn in this run is rejected with the rest of the operations.
-
-The turns and memories offered to the agent are separate from that document:
-
-```text
-input text: [(session_id, turn_id, text), …]
-session memories it queried: [mem-18, mem-19]
-```
-
-### What the agent writes
-
-The agent returns operations. It does not write the document back. An unknown sentence id, or a citation that does not resolve, rejects the whole set. The current document stays.
-
-```json
-{
-  "operations": [
-    {
-      "op": "insert_after",
-      "id": "b1",
-      "block": {
-        "id": "b3",
-        "markdown": "{@speaker:7} agrees with making the changes.",
-        "citations": [{ "kind": "transcript", "session_id": 4, "turn_id": 18 }]
-      }
-    },
-    { "op": "update_text", "id": "b2", "markdown": "The timeline is still open." },
-    { "op": "remove", "id": "b2" },
-    {
-      "op": "add_citations",
-      "id": "b1",
-      "citations": [{ "kind": "session_memory", "id": "mem-18" }]
-    }
-  ]
-}
-```
-
-`insert_after` places a sentence in the middle by naming the sentence it follows. `update_text` leaves that sentence's citations as they are. `remove` drops the sentence. `add_citations` appends keys and does not need the keys already stored. A new sentence may carry citations in the same operation. An empty `citations` array on a new sentence means the agent declared that the sentence has no support.
-
-A report row stores these operations, which are small, plus the bus message id it walked through. Replaying the report rows rebuilds the document. A full snapshot of the list is stored on a report row every so often so the replay stays short.
-
-### Run state and validation
-
-Each run carries the state it is allowed to touch: the tenant, the project, the topic, the sentence ids of that topic's document, the turns it was given, and the session-memory ids its queries returned.
-
-```text
-tenant_id, project_id, topic_id
-sentences: [b1, b2]
-turns: [(session_id, turn_id), …]
-memories: [mem-18, …]
-```
-
-The server checks the operations against that state before anything is committed.
-
-- A sentence id in an operation is one of `sentences`, or a new id introduced by `insert_after` in the same set.
-- A transcript citation is one of `turns`.
-- A session-memory citation is one of `memories`. A memory the agent did not retrieve in this run is rejected.
-- A `{@speaker:…}` token names a session speaker on one of `turns`.
-- Turns and memories are drawn from this project only. A query does not return another project's rows, and a citation cannot name one.
-
-One failure rejects the whole set. The current document stays.
-
-The server then applies the set to a draft list. The draft must be one chain: the walk from `head` visits every sentence once and returns to no node. The server renders that draft as markdown, with the speaker tokens left in place, and shows it to the agent. The run commits only when the agent accepts that rendering. The acceptance means the prose reads as one report: a sentence follows from the one before it, a removal has not left a broken reference, and an insertion sits where the surrounding sentences still make sense. A rejection discards the draft.
+A person is written as `{@speaker:<session_speaker_id>}`. The editor uses that token for a speaker on a memory it was given. It does not write a display name. The stored markdown keeps the token. When hot has linked that speaker to a person, the client fills the name in at render time. Until then, the client shows the speaker as unnamed. Delibero does not read hot's account tables to make the substitution.
 
 ### Citations
 
-A citation has one of two kinds.
+A topic sentence cites a session memory. The citation is the memory id. That point carries the hot turns, so the citation ends at those turns. A user memory is not a citation target. A transcript citation, a chunk id, and a bus event id are not topic citations.
 
-- A transcript citation is `session_id` and `turn_id`. The hover reads the chunk point whose payload carries that pair.
-- A session-memory citation is the memory point id. That point's chunk carries the hot turns, so the citation ends at those turns.
-
-```json
-{ "kind": "transcript", "session_id": 4, "turn_id": 18 }
-```
-
-```json
-{ "kind": "session_memory", "id": "mem-18" }
-```
-
-The keys live inside the sentence node. They are not a child table, and they are not foreign keys into hot. A chunk id is not a citation. A bus event id is not a citation. A citation is valid only when the run state in the previous section contains that turn or that memory.
+The memory id has to be in the editor's input. A memory that exists in the store and was not shown is rejected with the rest of the operations. The keys live inside the sentence node. They are not a child table, and they are not foreign keys into hot.
 
 ## 9. Ask
 
@@ -359,13 +233,13 @@ Ask answers one question across a project. It reads only what the pipeline has f
 
 Retrieval is one hybrid query on the `chunks` collection, filtered to `ready` points in the project. One leg is a BM25 text query on the payload `quote`. The other is the dense `text` vector. The lists are merged, and the model answers from those hits. A turn whose run is not `done` is not a candidate. A later leg may search the `audio` vector on the same point. That leg is not part of this retrieval.
 
-The answer cites a transcript turn or a session memory, the same two kinds as a topic sentence. A later finished run advances `latest_bus_msg_id` and leaves the answer as written. The answer is latest while the project's latest id is not greater. A person gets a new answer by asking again.
+The answer cites a transcript turn or a session memory. A topic sentence cites a session memory. A later finished run advances `latest_bus_msg_id` and leaves the answer as written. The answer is latest while the project's latest id is not greater. A person gets a new answer by asking again.
 
 Ask's conversation tables are not designed here. They come from the agent package. ADK is the example: its session and event tables are brought in as that package defines them, configured into `delibero_ask`, and not placed in `delibero`. An ADK session is the Ask thread. It is not a CEHO media session. Delibero's own row in that schema only links the thread to a hot user id, `delibero.project`, an optional hot session id for a question asked during a live session, and the `latest_bus_msg_id` the answer consumed. The user is that id and nothing else. There is no user table in Delibero. Retrieval stays the whole project.
 
 ## 10. Removal
 
-`session.removed` runs `new`, then `delete`, then `finalize`. Delete removes the chunk and memory points for that session by filter. Finalize then marks the run `done` and advances `latest_bus_msg_id`. It does not run vectorize or memory. A citation whose point is gone no longer presents that turn. The report, the answer, and the vote scores are left as written. The lookup comes back empty. The removal is a newer finished bus message for the project, so those records are behind.
+`session.removed` runs `new`, then `delete`, then `finalize`. Delete removes the chunk and memory points for that session by filter. Finalize then marks the run `done` and advances `latest_bus_msg_id`. It does not run vectorize or memory. A citation whose point is gone no longer presents that turn. The report, the answer, and the vote scores are left as written. The lookup comes back empty. The removal is a newer finished bus message for the project, so the last topic run is behind the project and the poller writes the next edition. The ingest pipeline does not write that edition.
 
 A revision keeps the same `session_id` and `turn_id`. When the quote changed, vectorize overwrites the chunk point, memory overwrites the memory points, and finalize advances the latest bus id. A retraction uses the delete path for that one turn. The pipeline does not write a new report, a new answer, or a new vote.
 
