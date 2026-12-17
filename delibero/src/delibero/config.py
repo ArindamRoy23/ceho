@@ -17,6 +17,8 @@ from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 DEFAULT_POLL_INTERVAL_SECONDS = 1.0
+DEFAULT_TOPIC_QUIET_SECONDS = 60.0
+DEFAULT_TOPIC_INPUT_CHAR_BUDGET = 100_000
 
 
 def process_environment(environment: Mapping[str, str] | None = None) -> Mapping[str, str]:
@@ -54,6 +56,8 @@ class Settings:
     qdrant_url: str
     llm_model_id: str
     poll_interval_seconds: float = DEFAULT_POLL_INTERVAL_SECONDS
+    topic_quiet_seconds: float = DEFAULT_TOPIC_QUIET_SECONDS
+    topic_input_char_budget: int = DEFAULT_TOPIC_INPUT_CHAR_BUDGET
 
     @classmethod
     def from_environment(cls, environment: Mapping[str, str] | None = None) -> Settings:
@@ -72,7 +76,17 @@ class Settings:
             bus_url=_required(source, "DELIBERO_BUS_URL"),
             qdrant_url=_qdrant_url(source),
             llm_model_id=_required(source, "DELIBERO_LLM_MODEL"),
-            poll_interval_seconds=_poll_interval(source),
+            poll_interval_seconds=_positive_number(
+                source,
+                "DELIBERO_POLL_INTERVAL_SECONDS",
+                DEFAULT_POLL_INTERVAL_SECONDS,
+            ),
+            topic_quiet_seconds=_positive_number(
+                source,
+                "DELIBERO_TOPIC_QUIET_SECONDS",
+                DEFAULT_TOPIC_QUIET_SECONDS,
+            ),
+            topic_input_char_budget=_char_budget(source),
         )
 
 
@@ -83,22 +97,31 @@ def _required(environment: Mapping[str, str], name: str) -> str:
     return value
 
 
-def _poll_interval(environment: Mapping[str, str]) -> float:
-    raw = environment.get("DELIBERO_POLL_INTERVAL_SECONDS")
+def _positive_number(environment: Mapping[str, str], name: str, default: float) -> float:
+    raw = environment.get(name)
     if raw is None:
-        return DEFAULT_POLL_INTERVAL_SECONDS
+        return default
     stripped = raw.strip()
     if not stripped:
-        raise ConfigurationError("DELIBERO_POLL_INTERVAL_SECONDS must be a positive number")
+        raise ConfigurationError(f"{name} must be a positive number")
     try:
         parsed = float(stripped)
     except ValueError as error:
-        raise ConfigurationError(
-            "DELIBERO_POLL_INTERVAL_SECONDS must be a positive number"
-        ) from error
+        raise ConfigurationError(f"{name} must be a positive number") from error
     if not math.isfinite(parsed) or parsed <= 0:
-        raise ConfigurationError("DELIBERO_POLL_INTERVAL_SECONDS must be a positive number")
+        raise ConfigurationError(f"{name} must be a positive number")
     return parsed
+
+
+def _char_budget(environment: Mapping[str, str]) -> int:
+    parsed = _positive_number(
+        environment,
+        "DELIBERO_TOPIC_INPUT_CHAR_BUDGET",
+        float(DEFAULT_TOPIC_INPUT_CHAR_BUDGET),
+    )
+    if parsed != math.floor(parsed):
+        raise ConfigurationError("DELIBERO_TOPIC_INPUT_CHAR_BUDGET must be a positive number")
+    return int(parsed)
 
 
 def _qdrant_url(environment: Mapping[str, str]) -> str:

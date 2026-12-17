@@ -205,7 +205,7 @@ The run reads ready session memories for this project whose bus id is greater th
 
 ### Router and editor
 
-The router does not see a report. It sees the mode, the catalog as topic id and subject, and the new session memories. It returns assignments only. An entry names an existing topic id, or a new subject, and the memory ids that belong with it. It does not say how the document should change. A topic left out of the list gets no editor. The same memory id may be assigned to more than one topic. In `strict`, a new subject is rejected. The server inserts an empty topic for a new subject before the editor runs.
+The router does not see a report. It sees the mode, the catalog as topic id and subject, and the new session memories. It returns assignments only. An entry is `route_to_existing` for a catalog topic id, or `route_to_new` for a new subject, and the memory ids that belong with it. It does not say how the document should change. A topic left out of the list gets no editor. The same memory id may be assigned to more than one topic. In `strict`, `route_to_new` is rejected. The server inserts an empty topic for a new subject before the editor runs.
 
 Editors for different topics run in parallel after the routing list is stored. One editor sees one topic. Its input is that document, the memories named for it, and the session ids those memories belong to. It does not see the rest of the project's sessions or the router's prompt. It returns operations. The server writes the links.
 

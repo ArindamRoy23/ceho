@@ -15,7 +15,7 @@ from functools import wraps
 from types import MappingProxyType
 from typing import TypeVar
 
-from ceho.logging import get_logger
+from delibero.logging import get_logger
 
 logger = get_logger(__name__)
 

@@ -21,9 +21,10 @@ from delibero.access import (
     guarded_entrypoint,
     require_project_access,
 )
-from delibero.db import create_database_engine
-from delibero.ingest import accept_message, claim_next
-from delibero.models import Base
+from delibero.pipeline.accept import accept_message
+from delibero.pipeline.models import Base
+from delibero.pipeline.steps import claim_next
+from delibero.utils.db import create_database_engine
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
@@ -418,15 +419,25 @@ def test_principal_removed_and_membership_changed_finish_without_access_rows(
 
             assert _latest(connection, _PROJECT_A) == 11
 
-            # Zero rows or tables in feature schemas
-            feature_tables = connection.execute(
+            # Membership events do not write topic rows, and ask and vote stay empty.
+            topic_rows = connection.execute(
+                text(
+                    "SELECT "
+                    "(SELECT count(*) FROM delibero_topic.project_mode) + "
+                    "(SELECT count(*) FROM delibero_topic.topic_run) + "
+                    "(SELECT count(*) FROM delibero_topic.topic) + "
+                    "(SELECT count(*) FROM delibero_topic.report)"
+                )
+            ).scalar_one()
+            assert topic_rows == 0
+            ask_vote = connection.execute(
                 text(
                     "SELECT table_name FROM information_schema.tables "
-                    "WHERE table_schema IN ('delibero_topic', 'delibero_ask', 'delibero_vote') "
+                    "WHERE table_schema IN ('delibero_ask', 'delibero_vote') "
                     "AND table_type = 'BASE TABLE'"
                 )
             ).all()
-            assert feature_tables == []
+            assert ask_vote == []
 
             # A membership.changed event alone does NOT grant access without presentation
             with pytest.raises(AccessDenied):
@@ -447,7 +458,7 @@ def test_denial_logs_project_and_user_without_document(
 
     denied_logs = [record for record in caplog.records if record.message == "access denied"]
     assert denied_logs
-    fields = denied_logs[-1].ceho_fields  # type: ignore[attr-defined]
+    fields = denied_logs[-1].delibero_fields  # type: ignore[attr-defined]
     assert fields["project_id"] == _PROJECT_A
     assert fields["hot_user_id"] == "77"
 

@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, and the access gate. The topic-report design is recorded below and is not built yet. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, and topic reports. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -48,7 +48,7 @@ Four schemas. The pipeline tables live in `delibero`. A feature issue adds table
 | Schema | What it holds now |
 | --- | --- |
 | `delibero` | `project`, `ingest_run`, `ingest_step` |
-| `delibero_topic` | `project_mode`, `topic_run`, `topic`, `report`. The topic poller is designed below and is not built yet. |
+| `delibero_topic` | `project_mode`, `topic_run`, `topic`, `report`. Revision `a91c0e7b4d25` creates them. |
 | `delibero_ask` | nothing |
 | `delibero_vote` | nothing |
 
@@ -204,7 +204,7 @@ Denial logs record `project_id` and `hot_user_id` at WARNING and omit document o
 
 ## Topic reports
 
-Issue 76. The product shape is [section 8 of the high-level design](high-level-design.md). This section is the document, the two agents, and the tools. The poller is not an ingest step. Ask and the vote stay out of it.
+Issue 76. The product shape is [section 8 of the high-level design](high-level-design.md). This section is the document, the two agents, and the tools. The code is `delibero.topic`. `report` is the linked document and the editor tools. `store` is the tables, the queries, and the leases. `catalog` chooses the delta, merges routes, and builds each prompt. `run` is the poller, the editor sequence, and the handlers that name a subject or open a report. The poller is not an ingest step. After each ingest iteration, `delibero.main` calls `poll_tenant`. A failure is logged as `topic poll failed` and the ingest loop continues. Ask and the vote stay out of it. Startup does not create the tables.
 
 ### Tables
 
@@ -252,7 +252,7 @@ The editor's document and its report row commit in one transaction. The run's fi
 
 The document is a doubly linked list of blocks. Each block is a doubly linked list of sentences. The first node has `prev` null. The last node has `next` null. A sentence belongs to one block. The server writes `prev`, `next`, `created_at`, and `updated_at`. The agent writes none of those. Any node the server rewrites, including a neighbor whose link changed, gets a new `updated_at`. Times are UTC, ISO-8601, millisecond precision, `Z` suffix.
 
-Block ids are `b` plus four digits, `b0001`. Sentence ids are `s` plus four digits, `s0001`. The counter is per topic. The editor packet lists the ids this call may introduce. The model copies from that list. An id outside the list, an id already in the document, or a reused id rejects the operation. The counter advances only when the report commits, so a discarded draft reuses the same preview. The id is not a hash of the text. Memory ids are UUIDs. Speaker tokens are `{@speaker:7}`.
+Block ids are `b` plus four digits, `b0001`. Sentence ids are `s` plus four digits, `s0001`. The counter is per topic. `topic.block_high` and `topic.sentence_high` are the highest ids that topic has issued. They start at 0 and never decrease. The editor packet lists the next 32 block ids and the next 64 sentence ids this call may introduce, taken from the higher of that stored mark and the highest id in the current draft. Deleting the highest id and committing leaves the mark where it was, so that id is not issued again. An id introduced earlier in the same editor call stays spent if a later operation in that call removes it. The model copies from that list. An id outside the list, an id already in the document, or a reused id rejects the operation. The counter advances only when the report commits, so a discarded draft reuses the same preview and a later slice in the same sequence continues past ids the draft already introduced. The id is not a hash of the text. Memory ids are UUIDs. A speaker token is `{@speaker:<id>}`. A brace that is not that token, including `{@speaker}` and an unclosed `{@speaker:7`, is rejected.
 
 ```json
 {
@@ -311,21 +311,21 @@ A sentence's markdown has no blank line. A sentence whose markdown starts with `
 
 ### What the poller reads
 
-The delta is ready session memories for this project with `bus_msg_id` greater than the last done run's fingerprint. There is no one-memory-per-turn rule. A session contributes as many memories as it has. User memories are left out. Other projects are left out. The target fingerprint is the greatest project bus id that does not pass an unfinished message for this project. If that target is not greater than the last done fingerprint, the poller does not start.
+The poller reads the fingerprint and the ingest marks in PostgreSQL before it reads Qdrant. A current fingerprint or a quiet period that has not elapsed makes no Qdrant request and does not load topic documents. When the project is eligible, the delta is ready session memories for this project with `bus_msg_id` greater than the last done run's fingerprint and at or under the target. There is no one-memory-per-turn rule. A session contributes as many memories as it has. User memories are left out. Other projects are left out. Speakers are resolved only for memories in that range that do not already carry one. A failed or malformed Qdrant page fails the pass and leaves the fingerprint unchanged. A returned memory that cannot be parsed fails the pass the same way, so a bad record is not skipped while the fingerprint moves past it. The target fingerprint is the greatest project bus id that does not pass an unfinished message for this project. If that target is not greater than the last done fingerprint, the poller does not start.
 
 `DELIBERO_TOPIC_QUIET_SECONDS` defaults to `60`. The poller waits until no newer run for the project has finished for that many seconds. A non-positive or non-numeric value fails startup with `DELIBERO_TOPIC_QUIET_SECONDS must be a positive number`.
 
-`DELIBERO_TOPIC_INPUT_CHAR_BUDGET` defaults to `100000`. One call carries as many memories as fit, in `bus_msg_id` order. The rest is the next call. The server does not truncate. A non-positive or non-numeric value fails startup with `DELIBERO_TOPIC_INPUT_CHAR_BUDGET must be a positive number`.
+`DELIBERO_TOPIC_INPUT_CHAR_BUDGET` defaults to `100000`. One call carries as many memories as fit, in `bus_msg_id` order. The rest is the next call. The server does not truncate. A memory larger than the budget is its own slice. A value that is not a positive whole number, including `1.5`, fails startup with `DELIBERO_TOPIC_INPUT_CHAR_BUDGET must be a positive number`. The size of a memory is `len(json.dumps(memory_payload, sort_keys=True))`.
 
-One router lease per project. One editor lease per topic, held for that topic's whole sequence. A second editor for the same topic waits. Readers see the last committed document.
+One router lease per project. One editor lease per topic, held for that topic's whole sequence. A second editor for the same topic waits. Editors for different topics run at most four at a time. Readers see the last committed document. The topic poll does not start when the process is already stopping.
 
 A later pair of writers on one report uses `document_version` on the topic: the commit updates the document only where the version is still the one the editor read. This slice uses the lease.
 
 ### Router
 
-The router is one structured call. It has no tools. The server puts the catalog and the memories in the prompt. The catalog is topic id and subject. It is not the report.
+The router is one structured call. It has no tools. The server puts the catalog and the memories in the prompt. The catalog is topic id, subject, and origin. It is not the report. A memory may stay unassigned. In `strict`, the only legal entry is `route_to_existing` for a catalog id, and an empty catalog returns an empty routing list. `route_to_new` is allowed only in `loose` or `agent`. An empty catalog in those modes is how the first subject is opened.
 
-Each call receives the full catalog and one memory slice. The server merges the slices. Memory ids for one topic are the union. A repeated `topic_id` in one slice fails the route. A `subject` that matches a catalog subject exactly is bound to that topic. A slice that returns a `topic_id` outside the catalog fails the route. `strict` rejects a `subject` entry. An empty or whitespace subject fails the route. Every `memory_id` was in that slice's prompt. The same memory id may appear on more than one entry. A failed route writes nothing and leaves the fingerprint.
+Each call receives the full catalog and one memory slice. The server merges the slices. Each entry states `route` as `route_to_existing` or `route_to_new`. `route_to_existing` carries `topic_id` and `memory_ids` and no `subject`. `route_to_new` carries `subject` and `memory_ids` and no `topic_id`. A repeated `topic_id` or a repeated new `subject` in one slice fails the route. Across slices, memory ids for one topic or one new subject are the union. A `route_to_new` subject that matches a catalog subject exactly is stored as `route_to_existing` for that topic. When the catalog has no such subject, the oldest stored topic with that exact subject binds the same way, so a subject hidden from the current catalog does not insert a second row. A `topic_id` outside the catalog fails the route. `strict` rejects `route_to_new`. An empty or whitespace subject fails the route. A missing `route`, any other `route`, `route_to_existing` with a `subject`, or `route_to_new` with a `topic_id` fails the route. Every `memory_id` was in that slice's prompt. The same memory id may appear on more than one entry. A failed route writes nothing and leaves the fingerprint.
 
 ```json
 {
@@ -346,16 +346,18 @@ Each call receives the full catalog and one memory slice. The server merges the 
 }
 ```
 
-The router returns assignments and nothing else. Omission means that topic gets no editor. A new subject is an entry with `subject` and no `topic_id`.
+The router returns assignments and nothing else. Omission means that topic gets no editor.
 
 ```json
 {
   "routing": [
     {
+      "route": "route_to_existing",
       "topic_id": "t1",
       "memory_ids": ["8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"]
     },
     {
+      "route": "route_to_new",
       "subject": "timeline",
       "memory_ids": ["8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"]
     }
@@ -363,7 +365,7 @@ The router returns assignments and nothing else. Omission means that topic gets 
 }
 ```
 
-An empty `routing` list is a finished pass. No editor runs. The run stores `target_fingerprint`. The server inserts an `origin=agent` topic with an empty document for a new subject, then starts the editors. One editor runs per entry.
+An empty `routing` list is a finished pass. No editor runs. The run stores `target_fingerprint`. The server inserts an `origin=agent` topic with an empty document for each `route_to_new` entry that did not bind to a catalog subject, then starts the editors. One editor runs per entry.
 
 ### Editor
 
@@ -504,17 +506,17 @@ These are the operations the report row stores. The server fills `at`.
 
 The checker sees the draft operations, the document they apply to, and the memories in this editor call. It does not call Qdrant and it does not call the model.
 
-- A block or sentence id already in the document is one of those ids. A new id is one of `next_block_ids` or `next_sentence_ids` and is introduced by an earlier `add_block` or `add_sentence` in this set before another operation names it.
+- A block or sentence id already in the document is one of those ids. A new id is one of `next_block_ids` or `next_sentence_ids` and is introduced by an earlier `add_block` or `add_sentence` in this set before another operation names it. Introducing that id again in the same set is rejected, including after a later operation removed it from the document.
 - `after` on a block is null or a block that exists at that step. `after` on a sentence is null or a sentence in the named block.
 - A citation memory id is in this call's memories. A user memory, a chunk id, a turn pair, and a bus id are rejected.
-- A `{@speaker:…}` token names a `speaker_id` on one of this call's memories. `{@user:…}`, an empty token, and a display name in place of a token are rejected. A sentence with no person and no token is valid.
+- A `{@speaker:…}` token names a `speaker_id` on one of this call's memories. `{@user:…}`, an empty token, a display name, and a malformed brace such as `{@speaker}` or an unclosed `{@speaker:7` are rejected. A sentence with no person and no token is valid.
 - Memories are this project only.
 - `update_sentence` does not carry citations. `add_sentence` and `add_block` include `citations`.
 - One bad operation, one broken chain, or `accept` false writes nothing for that topic.
 
 An editor that accepts an empty operation list still inserts a report row and leaves the document text unchanged, so the audit shows the editor considered the input.
 
-Opening a report returns the document and the comparison. `behind` is computed in the request. It is not a column.
+Opening a report returns the document and the comparison. `behind` is computed in the request. It is not a column. A topic id that is not a UUID is not found, and the topic table is not queried.
 
 ```json
 {
@@ -531,4 +533,4 @@ Logs carry `topic_id`, `project_id`, `topic_run_id`, and the bus ids. They omit 
 
 ## What this slice does not decide
 
-Removal filters, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. The topic tables above are the design for issue 76. This process does not create them yet. This document does not copy the issue's acceptance criteria.
+Removal filters, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. Revision `a91c0e7b4d25` creates the topic tables. Startup does not. This document does not copy the issue's acceptance criteria.

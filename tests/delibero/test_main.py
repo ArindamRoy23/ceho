@@ -134,6 +134,26 @@ def test_startup_does_not_create_tables_or_listen(
     assert "bind" not in called
 
 
+def test_stop_during_ingest_skips_the_topic_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    def iteration(*args: object, **kwargs: object) -> bool:
+        stop_event = kwargs["stop_event"]
+        assert isinstance(stop_event, threading.Event)
+        stop_event.set()
+        return False
+
+    def poll(*args: object, **kwargs: object) -> None:
+        raise AssertionError("topic poll started after stop")
+
+    monkeypatch.setattr("delibero.main.configure", lambda environment: None)
+    monkeypatch.setattr("delibero.main.create_database_engine", lambda database_url: _Engine())
+    monkeypatch.setattr("delibero.main.database_reachable", lambda engine: True)
+    monkeypatch.setattr("delibero.main.reset_stale_claims", lambda connection: 0)
+    monkeypatch.setattr("delibero.main.run_iteration", iteration)
+    monkeypatch.setattr("delibero.main.poll_tenant", poll)
+
+    assert run(_READY, bus=_EmptyBus(), max_iterations=1) == 0
+
+
 @pytest.mark.parametrize("value", ["", "   "])
 def test_missing_database_url_exits_before_a_socket(
     value: str,
