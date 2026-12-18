@@ -136,3 +136,42 @@ def test_sentence_reservations_are_shared_and_remain_spent_after_removal() -> No
     )
     assert (draft.block_high, draft.sentence_high) == (1, 2)
     assert len(draft.operations) == 3
+
+
+def test_editor_distinguishes_inserted_citations_from_new_support() -> None:
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if len(messages) == 1:
+            return ModelResponse(
+                parts=[ToolCallPart("add_block", {"markdown": "First.", "memory_ids": [_MEMORY]})]
+            )
+        results: list[object] = [
+            part.content for part in messages[-1].parts if isinstance(part, ToolReturnPart)
+        ]
+        if len(messages) == 3:
+            block = results[0]
+            assert isinstance(block, dict)
+            args = {"sentence_id": block["sentence_id"], "memory_ids": [_MEMORY]}
+            return ModelResponse(
+                parts=[
+                    ToolCallPart("add_citations", args),
+                    ToolCallPart("update_citations", {**args, "memory_ids": []}),
+                    ToolCallPart("add_citations", args),
+                ]
+            )
+        duplicate, cleared, added = results
+        assert isinstance(duplicate, dict)
+        assert duplicate["error"] == "duplicate citation"
+        assert "already cited" in duplicate["hint"]
+        assert cleared == added == {"ok": True}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"accept": True})])
+
+    draft = _draft()
+    assert PydanticEditor("unused", model=FunctionModel(model)).edit({}, draft.session)
+    assert [op["op"] for op in draft.operations] == [
+        "add_block",
+        "update_citations",
+        "add_citations",
+    ]
+    assert draft.document["sentences"]["s0001"]["citations"] == [
+        {"kind": "session_memory", "id": _MEMORY}
+    ]

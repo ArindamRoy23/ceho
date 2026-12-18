@@ -327,7 +327,7 @@ A later pair of writers on one report uses `document_version` on the topic: the 
 
 The router is one structured call. It has no tools. The server puts the catalog and the memories in the prompt. The catalog is topic id, subject, and origin. It is not the report. A memory may stay unassigned. In `strict`, the only legal entry is `route_to_existing` for a catalog id, and an empty catalog returns an empty routing list. `route_to_new` is allowed only in `loose` or `agent`. An empty catalog in those modes is how the first subject is opened.
 
-Each call receives the full catalog and one memory slice. The server merges the slices. Each entry states `route` as `route_to_existing` or `route_to_new`. `route_to_existing` carries `topic_id` and `memory_ids` and no `subject`. `route_to_new` carries `subject` and `memory_ids` and no `topic_id`. A repeated `topic_id` or a repeated new `subject` in one slice fails the route. Across slices, memory ids for one topic or one new subject are the union. A `route_to_new` subject that matches a catalog subject exactly is stored as `route_to_existing` for that topic. When the catalog has no such subject, the oldest stored topic with that exact subject binds the same way, so a subject hidden from the current catalog does not insert a second row. A `topic_id` outside the catalog fails the route. `strict` rejects `route_to_new`. An empty or whitespace subject fails the route. A missing `route`, any other `route`, `route_to_existing` with a `subject`, or `route_to_new` with a `topic_id` fails the route. Every `memory_id` was in that slice's prompt. The same memory id may appear on more than one entry. A failed route writes nothing and leaves the fingerprint.
+Each call receives the full catalog and one memory slice. The router prompt asks for one entry per topic or new subject, with all its memory ids grouped together. The server merges the slices. Each entry states `route` as `route_to_existing` or `route_to_new`. `route_to_existing` carries `topic_id` and `memory_ids` and no `subject`. `route_to_new` carries `subject` and `memory_ids` and no `topic_id`. A repeated `topic_id` or a repeated new `subject` in one slice fails the route. Across slices, memory ids for one topic or one new subject are the union. A `route_to_new` subject that matches a catalog subject exactly is stored as `route_to_existing` for that topic. When the catalog has no such subject, the oldest stored topic with that exact subject binds the same way, so a subject hidden from the current catalog does not insert a second row. A `topic_id` outside the catalog fails the route. `strict` rejects `route_to_new`. An empty or whitespace subject fails the route. A missing `route`, any other `route`, `route_to_existing` with a `subject`, or `route_to_new` with a `topic_id` fails the route. Every `memory_id` was in that slice's prompt. The same memory id may appear on more than one entry. A failed route writes nothing and leaves the fingerprint.
 
 ```json
 {
@@ -431,9 +431,11 @@ The editor executes tools in the order the model emits them. A single response c
 
 `update_sentence` takes `id` and `markdown`. The citations on that sentence stay. The id stays.
 
-`add_citations` takes `id` and `memory_ids`. The server appends a `session_memory` citation for each id. A key the sentence already has, or the same key twice in the call, is rejected.
+Both insert tools store their initial citations immediately. The editor checks the citation sidecar from `read_report` before adding more support. Both citation tools take a sentence id such as `s0001` in `sentence_id`. The stored operation keeps that target in `id`.
 
-`update_citations` takes `id` and `memory_ids`. The list replaces the sentence's citations. An empty list means the sentence now has no support.
+`add_citations` takes `sentence_id` and `memory_ids`. The server appends a `session_memory` citation for each id. A key the sentence already has, or the same key twice in the call, rejects the whole call. The tool prompts the editor to skip existing and repeated ids.
+
+`update_citations` takes `sentence_id` and `memory_ids`. The list replaces the sentence's citations. An empty list means the sentence now has no support.
 
 Empty markdown is rejected on `add_block`, `add_sentence`, and `update_sentence`.
 

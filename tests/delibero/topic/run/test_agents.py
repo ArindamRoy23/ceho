@@ -35,3 +35,9 @@ def test_editor_prompt_cites_a_memory_id_only() -> None:
     assert "memory_id" in prompt
     assert "kind" not in prompt
     assert "does not take a block id" in prompt
+
+
+def test_router_prompt_groups_memories_by_destination() -> None:
+    prompt = router_system_prompt()
+    assert "one entry per topic_id or new subject" in prompt
+    assert "all its memory_ids" in prompt

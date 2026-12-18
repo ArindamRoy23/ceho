@@ -15,6 +15,8 @@ from delibero.topic.types import TopicError
 
 _ROUTER_PROMPT = (
     "Route session memories to topics. A memory may stay unassigned. "
+    "Return one entry per topic_id or new subject with all its memory_ids in a single list. "
+    "Never repeat a destination in the routing list. "
     "route_to_existing names a catalog topic_id. "
     "route_to_new names a new subject and is allowed only when mode is loose or agent. "
     "In strict mode, use only route_to_existing. "
@@ -27,12 +29,17 @@ _EDITOR_PROMPT = (
     "Cite only memories in this packet. Put each memory_id only in memory_ids. "
     "add_block appends one sentence per new block in call order. "
     "It does not take a block id, sentence id or after. Pass only markdown and memory_ids. "
-    "The server returns id (block) and sentence_id. add_sentence returns the new sentence id. "
+    "Both add_block and add_sentence save all supplied memory_ids as citations immediately. "
+    "Do not call add_citations for those memories again. "
+    "add_block returns id (block) and sentence_id. add_sentence returns the new sentence id. "
     "Use only ids from the report or earlier tool results. Wait for results before "
     "referencing new ids. Use move_block to reposition a block. "
-    "Keep speaker tokens as {@speaker:<id>}. If a tool fails, check read_report and "
-    "correct only the failed edit. Review the draft before accepting or rejecting it "
-    "in a separate step."
+    "Keep speaker tokens as {@speaker:<id>}. "
+    "Review the draft with read_report. Its citations list shows the support already saved "
+    "for each sentence (s0001, etc.). Only add missing support. "
+    "If a tool fails, check the draft and correct only what is missing. "
+    "Once the draft is complete, finish with accept=true in a separate step. "
+    "Return accept=false if the draft is unsatisfactory."
 )
 
 
@@ -189,20 +196,26 @@ def _register_tools(agent: Agent[EditorSession, EditorOutput]) -> None:
     @agent.tool
     def add_citations(
         ctx: RunContext[EditorSession],
-        id: str,
+        sentence_id: str,
         memory_ids: list[str],
     ) -> dict[str, object]:
-        """Append citations for these memory ids."""
-        return ctx.deps.add_citations(id=id, citations=session_citations(memory_ids))
+        """Add new support to a sentence (s0001). Inserts already saved their citations."""
+        result = ctx.deps.add_citations(id=sentence_id, citations=session_citations(memory_ids))
+        if result.get("error") == "duplicate citation":
+            return {
+                **result,
+                "hint": "Read the sentence's citations. Skip already cited or repeated memory ids.",
+            }
+        return result
 
     @agent.tool
     def update_citations(
         ctx: RunContext[EditorSession],
-        id: str,
+        sentence_id: str,
         memory_ids: list[str],
     ) -> dict[str, object]:
-        """Replace citations with these memory ids. An empty list clears them."""
-        return ctx.deps.update_citations(id=id, citations=session_citations(memory_ids))
+        """Replace support for a sentence (s0001). An empty list clears it."""
+        return ctx.deps.update_citations(id=sentence_id, citations=session_citations(memory_ids))
 
 
 def session_citations(memory_ids: list[str]) -> list[dict[str, str]]:
