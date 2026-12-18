@@ -1,6 +1,6 @@
 """Contracts for one direct-source transport queue and its binding."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -30,7 +30,7 @@ def test_transport_queue_bounds_fail_clearly(kwargs: dict[str, int], message: st
 
 
 def test_binding_names_an_authorized_peer() -> None:
-    expires_at = datetime(2026, 11, 26, tzinfo=timezone.utc)
+    expires_at = datetime(2026, 11, 26, tzinfo=UTC)
 
     binding = AuthorizedSessionBinding(
         tenant_id=1,
@@ -62,7 +62,7 @@ def test_binding_rejects_an_unnamed_peer(tenant_id: int, session_id: int, peer_i
             tenant_id=tenant_id,
             session_id=session_id,
             peer_id=peer_id,
-            expires_at=datetime(2026, 11, 26, tzinfo=timezone.utc),
+            expires_at=datetime(2026, 11, 26, tzinfo=UTC),
         )
 
 

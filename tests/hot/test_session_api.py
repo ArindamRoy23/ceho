@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from argon2 import PasswordHasher
@@ -19,7 +19,7 @@ from ceho.hot.signaling import (
 from ceho.hot.turn import IceRelay
 from tests.hot.conftest import MemoryControlStore, hot_settings
 
-NOW = datetime(2026, 11, 26, 5, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 26, 5, 0, tzinfo=UTC)
 CONTROL_SECRET = "control-secret"
 SIGNALING_SECRET = "signaling-secret"
 _PASSWORD = "correct-horse"

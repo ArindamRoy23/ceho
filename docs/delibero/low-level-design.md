@@ -43,7 +43,7 @@ The entrypoint calls `delibero.logging.configure` once with that mapping, before
 
 ## The control-plane schema
 
-Four schemas. The pipeline tables live in `delibero`. A feature issue adds tables in its own schema and does not add a table to `delibero`. The pipeline does not add a table to a feature schema.
+Four product schemas. The pipeline tables live in `delibero`. A feature issue adds tables in its own schema and does not add a table to `delibero`. The pipeline does not add a table to a feature schema. `pydantic_ai` is not one of those four. Alembic revision `b3e91c0a7d44` creates it empty. Pydantic AI step persistence creates its own tables there on first use. The store has no schema argument, so each connection sets `search_path` to `pydantic_ai`.
 
 | Schema | What it holds now |
 | --- | --- |
@@ -371,7 +371,7 @@ An empty `routing` list is a finished pass. No editor runs. The run stores `targ
 
 ### Editor
 
-The editor does not see the router prompt. The server expands one routing entry into the only input that editor gets.
+The editor does not see the router prompt. The server expands one routing entry into the only input that editor gets. The router and the editor each record the run through Pydantic AI step persistence when the process has a database URL. Those rows are the harness tables in `pydantic_ai`. They are not topic tables.
 
 ```json
 {

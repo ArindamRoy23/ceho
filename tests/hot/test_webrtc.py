@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -42,7 +42,7 @@ def _binding(*, expires_at: datetime | None = None) -> AuthorizedSessionBinding:
         tenant_id=1,
         session_id=10,
         peer_id="peer-1",
-        expires_at=expires_at or datetime(2026, 11, 26, tzinfo=timezone.utc),
+        expires_at=expires_at or datetime(2026, 11, 26, tzinfo=UTC),
     )
 
 
@@ -130,7 +130,7 @@ def _adapter(
     now: datetime | None = None,
     clock: _Clock | None = None,
 ) -> DirectSourceWebRTC:
-    current = now or datetime(2026, 11, 25, tzinfo=timezone.utc)
+    current = now or datetime(2026, 11, 25, tzinfo=UTC)
     return DirectSourceWebRTC(
         binding or _binding(),
         peer,
@@ -495,7 +495,7 @@ async def test_an_oversized_frame_is_not_queued() -> None:
 
 
 async def test_expired_binding_rejects_signaling() -> None:
-    expires_at = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    expires_at = datetime(2026, 11, 25, tzinfo=UTC)
     peer = _Peer([_audio(0)])
     adapter = _adapter(
         peer,
@@ -520,7 +520,7 @@ async def test_expired_binding_rejects_signaling() -> None:
 
 
 async def test_a_binding_is_accepted_until_its_expiry() -> None:
-    expires_at = datetime(2026, 11, 25, tzinfo=timezone.utc)
+    expires_at = datetime(2026, 11, 25, tzinfo=UTC)
     peer = _Peer([_audio(0)])
     adapter = _adapter(
         peer,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -19,7 +19,7 @@ from ceho.hot.session import (
 from ceho.hot.signaling import authorize_signaling, read_signaling_credential
 from tests.hot.conftest import MemoryControlStore
 
-NOW = datetime(2026, 11, 26, 5, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 26, 5, 0, tzinfo=UTC)
 SECRET = "signaling-secret"
 TTL = 60
 

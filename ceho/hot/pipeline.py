@@ -567,7 +567,7 @@ def deepgram_stt(
     from pipecat.services.deepgram.stt import DeepgramSTTService
 
     class _DeepgramSTT(DeepgramSTTService):
-        """Send the language tag's value. Python 3.10 stringifies the enum name."""
+        """Send the language tag's value. ``str()`` of the enum is its name."""
 
         def _build_connect_kwargs(self) -> dict[str, Any]:
             kwargs = super()._build_connect_kwargs()
@@ -587,7 +587,7 @@ def deepgram_stt(
             interim_results=True,
             punctuate=True,
             diarize=True,
-            vad_events=False,
             endpointing=300,
+            extra={"vad_events": False},
         ),
     )

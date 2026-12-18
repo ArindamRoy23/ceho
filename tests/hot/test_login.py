@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from argon2 import PasswordHasher
@@ -18,7 +18,7 @@ from ceho.hot.config import HotServerSettings
 from ceho.hot.server import create_app
 
 _HASHER = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)
-_NOW = datetime(2026, 11, 26, 5, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 11, 26, 5, 0, tzinfo=UTC)
 _SECRET = "control-secret"
 _PASSWORD = "correct-horse"
 

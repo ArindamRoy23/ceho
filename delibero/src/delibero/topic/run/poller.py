@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import Engine
 from sqlalchemy.engine import Connection
@@ -54,7 +54,7 @@ def poll_tenant(
     now: datetime | None = None,
 ) -> None:
     """Poll every project for this tenant. One project's failure leaves the others running."""
-    moment = now if now is not None else datetime.now(timezone.utc)
+    moment = now if now is not None else datetime.now(UTC)
     with engine.connect() as connection:
         project_ids = project_ids_for_tenant(connection, tenant_id)
     for project_id in project_ids:

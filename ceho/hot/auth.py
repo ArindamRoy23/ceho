@@ -13,7 +13,7 @@ import hmac
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import NoReturn, Protocol
 
 from argon2 import PasswordHasher
@@ -125,7 +125,7 @@ def authenticate(
     account = verified[0]
     expires_at = datetime.fromtimestamp(
         int((moment + timedelta(seconds=ttl_seconds)).timestamp()),
-        timezone.utc,
+        UTC,
     )
     credential = _sign(account.user_id, account.tenant_id, secret, expires_at)
     logger.info(
@@ -151,7 +151,7 @@ def read_control_credential(
     """Return the account named by a credential that has not expired."""
     moment = _aware(now, "control credential rejected")
     payload = _payload(credential, secret)
-    expires_at = datetime.fromtimestamp(payload["exp"], timezone.utc)
+    expires_at = datetime.fromtimestamp(payload["exp"], UTC)
     if moment >= expires_at:
         _reject_credential("expired")
     return ControlPrincipal(
@@ -284,4 +284,4 @@ def _decode(value: str) -> bytes:
 
 
 def _stamp(moment: datetime) -> str:
-    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
