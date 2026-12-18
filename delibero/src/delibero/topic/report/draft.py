@@ -66,6 +66,16 @@ class Draft:
         self._introduced_sentences = set()
         self._mark = len(self.operations)
 
+    def next_block_id(self) -> str | None:
+        """Preview the first unspent block reservation."""
+        return _next_id(self.next_block_ids, self.document["blocks"], self._introduced_blocks)
+
+    def next_sentence_id(self) -> str | None:
+        """Preview the first unspent sentence reservation."""
+        return _next_id(
+            self.next_sentence_ids, self.document["sentences"], self._introduced_sentences
+        )
+
     def operations_since_call(self) -> list[dict[str, object]]:
         """Return the operations the current call appended."""
         return list(self.operations[self._mark :])
@@ -117,23 +127,34 @@ class EditorSession:
     def add_block(
         self,
         *,
-        after: str | None,
-        id: str,
-        sentence_id: str,
         markdown: str,
         citations: list[dict[str, str]],
     ) -> dict[str, object]:
-        """Add a block that is born with one sentence."""
-        return self._draft.call(
+        """Append at the current tail, recording the resolved link for replay."""
+        draft = self._draft
+        block_id = draft.next_block_id()
+        if block_id is None:
+            return {"error": "block id is not reserved"}
+        sentence_id = draft.next_sentence_id()
+        if sentence_id is None:
+            return {"error": "sentence id is not reserved"}
+        try:
+            blocks = walk_blocks(draft.document)
+        except ChainError as error:
+            return {"error": str(error)}
+        result = self._draft.call(
             "add_block",
             {
-                "after": after,
-                "id": id,
+                "after": blocks[-1] if blocks else None,
+                "id": block_id,
                 "sentence_id": sentence_id,
                 "markdown": markdown,
                 "citations": citations,
             },
         )
+        if result.get("ok") is True:
+            return {"ok": True, "id": block_id, "sentence_id": sentence_id}
+        return result
 
     def remove_block(self, *, id: str) -> dict[str, object]:
         """Drop a block and its sentences."""
@@ -148,21 +169,26 @@ class EditorSession:
         *,
         block_id: str,
         after: str | None,
-        id: str,
         markdown: str,
         citations: list[dict[str, str]],
     ) -> dict[str, object]:
-        """Add a sentence to a block."""
-        return self._draft.call(
+        """Insert a sentence using the same reservations as a block's first sentence."""
+        sentence_id = self._draft.next_sentence_id()
+        if sentence_id is None:
+            return {"error": "sentence id is not reserved"}
+        result = self._draft.call(
             "add_sentence",
             {
                 "block_id": block_id,
                 "after": after,
-                "id": id,
+                "id": sentence_id,
                 "markdown": markdown,
                 "citations": citations,
             },
         )
+        if result.get("ok") is True:
+            return {"ok": True, "id": sentence_id}
+        return result
 
     def remove_sentence(self, *, id: str) -> dict[str, object]:
         """Remove a sentence. The only sentence in a block is rejected."""
@@ -179,6 +205,15 @@ class EditorSession:
     def update_citations(self, *, id: str, citations: list[dict[str, str]]) -> dict[str, object]:
         """Replace the citation list."""
         return self._draft.call("update_citations", {"id": id, "citations": citations})
+
+
+def _next_id(
+    reserved: Sequence[str], existing: Mapping[str, object], introduced: set[str]
+) -> str | None:
+    for candidate in reserved:
+        if candidate not in existing and candidate not in introduced:
+            return candidate
+    return None
 
 
 def _advance(draft: Draft, operation: Mapping[str, object]) -> None:

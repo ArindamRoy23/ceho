@@ -252,7 +252,9 @@ The editor's document and its report row commit in one transaction. The run's fi
 
 The document is a doubly linked list of blocks. Each block is a doubly linked list of sentences. The first node has `prev` null. The last node has `next` null. A sentence belongs to one block. The server writes `prev`, `next`, `created_at`, and `updated_at`. The agent writes none of those. Any node the server rewrites, including a neighbor whose link changed, gets a new `updated_at`. Times are UTC, ISO-8601, millisecond precision, `Z` suffix.
 
-Block ids are `b` plus four digits, `b0001`. Sentence ids are `s` plus four digits, `s0001`. The counter is per topic. `topic.block_high` and `topic.sentence_high` are the highest ids that topic has issued. They start at 0 and never decrease. The editor packet lists the next 32 block ids and the next 64 sentence ids this call may introduce, taken from the higher of that stored mark and the highest id in the current draft. Deleting the highest id and committing leaves the mark where it was, so that id is not issued again. An id introduced earlier in the same editor call stays spent if a later operation in that call removes it. The model copies from that list. An id outside the list, an id already in the document, or a reused id rejects the operation. The counter advances only when the report commits, so a discarded draft reuses the same preview and a later slice in the same sequence continues past ids the draft already introduced. The id is not a hash of the text. Memory ids are UUIDs. A speaker token is `{@speaker:<id>}`. A brace that is not that token, including `{@speaker}` and an unclosed `{@speaker:7`, is rejected.
+Block ids are `b` plus four digits, `b0001`. Sentence ids are `s` plus four digits, `s0001`. The counter is per topic. `topic.block_high` and `topic.sentence_high` are the highest ids that topic has issued. They start at 0 and never decrease. For each editor call, the server reserves the next 32 block ids and 64 sentence ids above the higher of the stored marks and the highest ids in the draft. These reservations stay out of the editor packet. Both insert tools draw from the same sentence list. Only successful inserts spend ids. Removing a node leaves its id spent. Later slices continue above the draft's high marks. Only a report commit advances the stored marks, so a discarded draft leaves its ids available for a retry.
+
+Memory ids are UUIDs. A speaker token is `{@speaker:<id>}`. A brace that is not that token, including `{@speaker}` and an unclosed `{@speaker:7`, is rejected.
 
 ```json
 {
@@ -377,8 +379,6 @@ The editor does not see the router prompt. The server expands one routing entry 
   "subject": "plan",
   "origin": "user",
   "session_ids": ["s4"],
-  "next_block_ids": ["b0003"],
-  "next_sentence_ids": ["s0004", "s0005"],
   "report_markdown": "{#b0001}\n\n{#s0001} The timeline is still open.\n",
   "citations": [{"id": "s0001", "citations": []}],
   "memories": [
@@ -417,25 +417,27 @@ Each tool appends to the draft or returns an error. A tool does not commit. An i
 
 `read_report` takes an optional `block_id`. With no id, and the draft within the budget, it returns the markdown and the citation sidecar of the whole draft. Over the budget it returns the block ids and the heading sentences. With a `block_id`, it returns that block's sentences and their citations.
 
-`add_block` takes `after` and `id`, plus the first sentence `sentence_id`, `markdown`, and `citations`. `after` null inserts the block at the head. `after` is an existing block id. The new block is born with that one sentence.
+The editor executes tools in the order the model emits them. A single response can append several blocks. An edit that needs a new id waits for the tool result in the next step. After an error, the editor can inspect the draft with `read_report` and retry the failed edit.
+
+`add_block` takes only `markdown` and `memory_ids`. It appends a block with one sentence and returns `{"ok": true, "id": "b0002", "sentence_id": "s0004"}`, for example. The server records both ids and the current tail as `after` in the operation. An empty draft has a null tail. To place the new block elsewhere, the editor uses `move_block` with the returned block id.
 
 `remove_block` takes `id`. The block and its sentences leave the draft. The neighboring blocks are joined.
 
 `move_block` takes `id` and `after`. `after` null moves the block to the head. `after` is another block id. Moving a block after itself is rejected.
 
-`add_sentence` takes `block_id`, `after`, `id`, `markdown`, and `citations`. `after` null inserts at the head of that block. `after` is a sentence in that same block. The initial citations travel with the sentence. An empty list means the sentence has no support.
+`add_sentence` takes `block_id`, `after`, `markdown`, and `memory_ids`. The server assigns the sentence id and returns it as `{"ok": true, "id": "s0005"}`, for example. `after` null inserts at the head of that block. `after` is a sentence in that same block. The initial citations travel with the sentence. An empty list means the sentence has no support.
 
 `remove_sentence` takes `id`. The neighboring sentences in that block are joined. Removing the only sentence in a block is rejected. Remove the block instead.
 
 `update_sentence` takes `id` and `markdown`. The citations on that sentence stay. The id stays.
 
-`add_citations` takes `id` and `citations`. The keys are appended. A key the sentence already has, or the same key twice in the call, is rejected.
+`add_citations` takes `id` and `memory_ids`. The server appends a `session_memory` citation for each id. A key the sentence already has, or the same key twice in the call, is rejected.
 
-`update_citations` takes `id` and `citations`. The list replaces the sentence's citations. An empty list means the sentence now has no support.
+`update_citations` takes `id` and `memory_ids`. The list replaces the sentence's citations. An empty list means the sentence now has no support.
 
 Empty markdown is rejected on `add_block`, `add_sentence`, and `update_sentence`.
 
-The citation object is `{ "kind": "session_memory", "id": "<memory uuid>" }`. Any other kind is rejected.
+The model passes memory ids. The server stores each one as `{ "kind": "session_memory", "id": "<memory uuid>" }`. The model does not send the kind. A stored kind other than `session_memory` is rejected with `citation kind must be session_memory`. An id that is not one of this call's memories is rejected with `citation is not in this call`.
 
 The model ends the call with `accept` true or false. The server applies the draft and checks the two chains. It renders the draft with the speaker tokens still in place and commits only when `accept` is true and the checks pass. `accept` false discards the draft. No report row is inserted for that attempt.
 
@@ -506,9 +508,9 @@ These are the operations the report row stores. The server fills `at`.
 
 The checker sees the draft operations, the document they apply to, and the memories in this editor call. It does not call Qdrant and it does not call the model.
 
-- A block or sentence id already in the document is one of those ids. A new id is one of `next_block_ids` or `next_sentence_ids` and is introduced by an earlier `add_block` or `add_sentence` in this set before another operation names it. Introducing that id again in the same set is rejected, including after a later operation removed it from the document.
+- A block or sentence id already in the document is one of those ids. The server assigns each new block or sentence id from this call’s reservations. A new id is introduced by an earlier `add_block` or `add_sentence` in this set before another operation names it. Introducing that id again in the same set is rejected, including after a later operation removed it from the document.
 - `after` on a block is null or a block that exists at that step. `after` on a sentence is null or a sentence in the named block.
-- A citation memory id is in this call's memories. A user memory, a chunk id, a turn pair, and a bus id are rejected.
+- A citation memory id is in this call's memories, and its kind is `session_memory`. A user memory, a chunk id, a turn pair, a bus id, and any other kind are rejected.
 - A `{@speaker:…}` token names a `speaker_id` on one of this call's memories. `{@user:…}`, an empty token, a display name, and a malformed brace such as `{@speaker}` or an unclosed `{@speaker:7` are rejected. A sentence with no person and no token is valid.
 - Memories are this project only.
 - `update_sentence` does not carry citations. `add_sentence` and `add_block` include `citations`.

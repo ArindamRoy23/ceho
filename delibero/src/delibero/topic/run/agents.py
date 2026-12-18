@@ -23,9 +23,16 @@ _ROUTER_PROMPT = (
     "Do not edit a report."
 )
 _EDITOR_PROMPT = (
-    "Edit one topic document with the tools. Cite only the memories in this "
-    "call. Keep speaker tokens as {@speaker:<id>}. End by accepting or rejecting "
-    "the draft."
+    "Edit one topic document with the tools. "
+    "Cite only memories in this packet. Put each memory_id only in memory_ids. "
+    "add_block appends one sentence per new block in call order. "
+    "It does not take a block id, sentence id or after. Pass only markdown and memory_ids. "
+    "The server returns id (block) and sentence_id. add_sentence returns the new sentence id. "
+    "Use only ids from the report or earlier tool results. Wait for results before "
+    "referencing new ids. Use move_block to reposition a block. "
+    "Keep speaker tokens as {@speaker:<id>}. If a tool fails, check read_report and "
+    "correct only the failed edit. Review the draft before accepting or rejecting it "
+    "in a separate step."
 )
 
 
@@ -65,18 +72,14 @@ class EditorOutput(BaseModel):
     accept: bool
 
 
-class CitationArg(BaseModel):
-    """One citation argument. The server checks that the memory was in the call."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    kind: str
-    id: str
-
-
 def router_system_prompt() -> str:
     """The router instructions. Unassigned memories are allowed, and strict has no new subjects."""
     return _ROUTER_PROMPT
+
+
+def editor_system_prompt() -> str:
+    """The editor instructions. The model cites a memory id, not a kind."""
+    return _EDITOR_PROMPT
 
 
 class PydanticRouter:
@@ -113,7 +116,9 @@ class PydanticEditor:
         """Return the model's accept flag. The session holds the draft."""
         if not isinstance(session, EditorSession):
             raise TopicError("editor session is invalid")
-        result = self._agent.run_sync(json.dumps(packet, sort_keys=True), deps=session)
+        # Each tool must see the draft left by the preceding call in the same response.
+        with self._agent.parallel_tool_call_execution_mode("sequential"):
+            result = self._agent.run_sync(json.dumps(packet, sort_keys=True), deps=session)
         return result.output.accept
 
 
@@ -128,19 +133,13 @@ def _register_tools(agent: Agent[EditorSession, EditorOutput]) -> None:
     @agent.tool
     def add_block(
         ctx: RunContext[EditorSession],
-        after: str | None,
-        id: str,
-        sentence_id: str,
         markdown: str,
-        citations: list[CitationArg],
+        memory_ids: list[str],
     ) -> dict[str, object]:
-        """Add a block born with one sentence. after null inserts at the head."""
+        """Append a block with one sentence. Returns id (block) and sentence_id."""
         return ctx.deps.add_block(
-            after=after,
-            id=id,
-            sentence_id=sentence_id,
             markdown=markdown,
-            citations=[item.model_dump() for item in citations],
+            citations=session_citations(memory_ids),
         )
 
     @agent.tool
@@ -162,17 +161,15 @@ def _register_tools(agent: Agent[EditorSession, EditorOutput]) -> None:
         ctx: RunContext[EditorSession],
         block_id: str,
         after: str | None,
-        id: str,
         markdown: str,
-        citations: list[CitationArg],
+        memory_ids: list[str],
     ) -> dict[str, object]:
-        """Add a sentence to a block."""
+        """Insert after a sentence in this block, or first if null. Returns the new id."""
         return ctx.deps.add_sentence(
             block_id=block_id,
             after=after,
-            id=id,
             markdown=markdown,
-            citations=[item.model_dump() for item in citations],
+            citations=session_citations(memory_ids),
         )
 
     @agent.tool
@@ -193,19 +190,21 @@ def _register_tools(agent: Agent[EditorSession, EditorOutput]) -> None:
     def add_citations(
         ctx: RunContext[EditorSession],
         id: str,
-        citations: list[CitationArg],
+        memory_ids: list[str],
     ) -> dict[str, object]:
-        """Append citations."""
-        return ctx.deps.add_citations(id=id, citations=[item.model_dump() for item in citations])
+        """Append citations for these memory ids."""
+        return ctx.deps.add_citations(id=id, citations=session_citations(memory_ids))
 
     @agent.tool
     def update_citations(
         ctx: RunContext[EditorSession],
         id: str,
-        citations: list[CitationArg],
+        memory_ids: list[str],
     ) -> dict[str, object]:
-        """Replace citations. An empty list clears them."""
-        return ctx.deps.update_citations(
-            id=id,
-            citations=[item.model_dump() for item in citations],
-        )
+        """Replace citations with these memory ids. An empty list clears them."""
+        return ctx.deps.update_citations(id=id, citations=session_citations(memory_ids))
+
+
+def session_citations(memory_ids: list[str]) -> list[dict[str, str]]:
+    """Record every cited id as a session memory. The model does not send the kind."""
+    return [{"kind": "session_memory", "id": memory_id} for memory_id in memory_ids]

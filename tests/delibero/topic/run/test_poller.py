@@ -17,14 +17,17 @@ from delibero.access import (
 )
 from delibero.topic.report.document import Document
 from delibero.topic.report.draft import EditorSession
+from delibero.topic.run.agents import PydanticEditor
 from delibero.topic.run.editor import edit_topic
 from delibero.topic.run.memories import MemoryReadError
 from delibero.topic.run.naming import name_subject
 from delibero.topic.run.opening import open_report, open_report_route
 from delibero.topic.run.poller import poll_project, poll_tenant
-from delibero.topic.store.queries import commit_report, load_reports, set_project_mode
+from delibero.topic.store.queries import commit_report, load_reports, load_topic, set_project_mode
 from delibero.topic.types import EditorCaller, SessionMemory, TopicError
 from delibero.utils.db import create_database_engine
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
@@ -100,6 +103,35 @@ def test_route_to_new_inserts_an_agent_topic_then_the_editor_writes_it(
         assert row.origin == "agent"
         assert row.head == "b0001"
         assert editor.packets[0]["topic_id"] == str(row.id)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_batched_editor_only_commits_accepted_drafts(migrated_database: str, accept: bool) -> None:
+    def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        if len(messages) == 1:
+            return ModelResponse(
+                parts=[
+                    ToolCallPart("add_block", {"markdown": "First.", "memory_ids": [_MEMORY]}),
+                    ToolCallPart("add_block", {"markdown": "Next.", "memory_ids": [_MEMORY]}),
+                ]
+            )
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, {"accept": accept})])
+
+    engine = create_database_engine(migrated_database)
+    try:
+        with engine.begin() as connection:
+            _project(connection)
+            topic_id = name_subject(connection, _caller(), "plan")["topic_id"]
+        editor = PydanticEditor("unused", model=FunctionModel(model))
+        with engine.connect() as connection:
+            assert _edit(connection, topic_id, _memory(_MEMORY, 102), editor) is accept
+            topic = load_topic(connection, project_id=_PROJECT, topic_id=topic_id)
+            assert topic is not None
+            assert _report_count(connection, topic_id) == (1 if accept else 0)
+            assert topic.document["head"] == ("b0001" if accept else None)
+            assert topic.block_high == topic.sentence_high == (2 if accept else 0)
     finally:
         engine.dispose()
 
@@ -525,22 +557,18 @@ class _Editor:
             return True
         if len(self.packets) > 1:
             return True
-        block_ids = packet["next_block_ids"]
-        sentence_ids = packet["next_sentence_ids"]
+        assert "next_block_ids" not in packet
+        assert "next_sentence_ids" not in packet
         memories = packet["memories"]
-        assert isinstance(block_ids, list) and isinstance(sentence_ids, list)
         assert isinstance(memories, list) and memories
         memory_id = memories[0]["memory_id"]
         assert isinstance(memory_id, str)
         assert isinstance(session, EditorSession)
         added = session.add_block(
-            after=None,
-            id=str(block_ids[0]),
-            sentence_id=str(sentence_ids[0]),
             markdown=self.markdown,
             citations=[{"kind": "session_memory", "id": memory_id}],
         )
-        assert added == {"ok": True}
+        assert added["ok"] is True
         return True
 
 
@@ -576,23 +604,18 @@ class _AddBlock:
     def edit(self, packet: object, session: object) -> bool:
         assert isinstance(packet, dict)
         assert isinstance(session, EditorSession)
-        block_ids = packet["next_block_ids"]
-        sentence_ids = packet["next_sentence_ids"]
+        assert "next_sentence_ids" not in packet
         memories = packet["memories"]
-        assert isinstance(block_ids, list) and isinstance(sentence_ids, list)
         assert isinstance(memories, list)
         first = memories[0]
         assert isinstance(first, dict)
         memory_id = first["memory_id"]
         assert isinstance(memory_id, str)
         added = session.add_block(
-            after=None,
-            id=str(block_ids[0]),
-            sentence_id=str(sentence_ids[0]),
             markdown="Noted.",
             citations=[{"kind": "session_memory", "id": memory_id}],
         )
-        assert added == {"ok": True}
+        assert added["ok"] is True
         return True
 
 
@@ -612,9 +635,16 @@ class _RecordIds:
 
     def edit(self, packet: object, session: object) -> bool:
         assert isinstance(packet, dict)
-        block_ids = packet["next_block_ids"]
-        assert isinstance(block_ids, list)
-        self.block_ids = [str(item) for item in block_ids]
+        assert "next_block_ids" not in packet
+        assert isinstance(session, EditorSession)
+        assert "next_sentence_ids" not in packet
+        added = session.add_block(
+            markdown="Noted.",
+            citations=[],
+        )
+        block_id = added["id"]
+        assert added["ok"] is True and isinstance(block_id, str)
+        self.block_ids = [block_id]
         return True
 
 

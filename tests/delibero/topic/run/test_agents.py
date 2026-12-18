@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from delibero.topic.run.agents import router_system_prompt
+from delibero.topic.run.agents import (
+    editor_system_prompt,
+    router_system_prompt,
+    session_citations,
+)
 
 
 def test_router_prompt_allows_unassigned_memories_and_explains_strict_mode() -> None:
@@ -18,3 +22,16 @@ def test_empty_catalog_returns_no_routes_only_in_strict_mode() -> None:
     assert "When the catalog is empty, return an empty routing list." not in prompt
     loose = "When the catalog is empty in loose or agent mode, open a subject with route_to_new."
     assert loose in prompt
+
+
+def test_a_cited_memory_id_is_stored_as_a_session_memory() -> None:
+    assert session_citations(["8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"]) == [
+        {"kind": "session_memory", "id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"}
+    ]
+
+
+def test_editor_prompt_cites_a_memory_id_only() -> None:
+    prompt = editor_system_prompt()
+    assert "memory_id" in prompt
+    assert "kind" not in prompt
+    assert "does not take a block id" in prompt

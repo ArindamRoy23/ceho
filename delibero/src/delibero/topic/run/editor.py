@@ -126,8 +126,6 @@ def _one_call(
         origin=origin,
         document=draft.document,
         memories=memories,
-        next_block_ids=block_ids,
-        next_sentence_ids=sentence_ids,
         budget=char_budget,
     )
     logger.debug(

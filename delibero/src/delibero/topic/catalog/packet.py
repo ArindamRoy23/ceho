@@ -46,19 +46,15 @@ def editor_packet(
     origin: str,
     document: Document,
     memories: Sequence[SessionMemory],
-    next_block_ids: Sequence[str],
-    next_sentence_ids: Sequence[str],
     budget: int,
 ) -> dict[str, object]:
-    """One topic, the memories named for it, and the ids this call may introduce."""
+    """One topic, its current report and the memories assigned to this call."""
     markdown, citations = _report_fields(document, budget)
     return {
         "topic_id": topic_id,
         "subject": subject,
         "origin": origin,
         "session_ids": _session_ids(memories),
-        "next_block_ids": list(next_block_ids),
-        "next_sentence_ids": list(next_sentence_ids),
         "report_markdown": markdown,
         "citations": citations,
         "memories": [memory_payload(memory) for memory in memories],

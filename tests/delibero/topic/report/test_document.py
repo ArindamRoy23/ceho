@@ -22,33 +22,22 @@ def test_add_sentence_rewires_neighbors_without_the_tool_writing_links() -> None
     draft = _draft()
     _begin(draft)
     session = draft.session
-    assert _ok(
-        session.add_block(
-            after=None,
-            id="b0001",
-            sentence_id="s0001",
-            markdown="Opened.",
-            citations=[],
-        )
-    )
-    assert _ok(
-        session.add_sentence(
-            block_id="b0001",
-            after="s0001",
-            id="s0002",
-            markdown="Closed.",
-            citations=[],
-        )
-    )
-    assert _ok(
-        session.add_sentence(
-            block_id="b0001",
-            after="s0001",
-            id="s0003",
-            markdown="{@speaker:7} agreed to cut the timeline.",
-            citations=[{"kind": "session_memory", "id": _MEMORY_ID}],
-        )
-    )
+    assert session.add_block(
+        markdown="Opened.",
+        citations=[],
+    ) == {"ok": True, "id": "b0001", "sentence_id": "s0001"}
+    assert session.add_sentence(
+        block_id="b0001",
+        after="s0001",
+        markdown="Closed.",
+        citations=[],
+    ) == {"ok": True, "id": "s0002"}
+    assert session.add_sentence(
+        block_id="b0001",
+        after="s0001",
+        markdown="{@speaker:7} agreed to cut the timeline.",
+        citations=[{"kind": "session_memory", "id": _MEMORY_ID}],
+    ) == {"ok": True, "id": "s0003"}
 
     sentences = draft.document["sentences"]
     assert sentences["s0001"]["next"] == "s0003"
@@ -66,16 +55,16 @@ def test_move_remove_and_citation_tools() -> None:
     _begin(draft, blocks=["b0001", "b0002"], sentences=["s0001", "s0002", "s0003"])
     session = draft.session
     citation = [{"kind": "session_memory", "id": _MEMORY_ID}]
-    assert _ok(
-        session.add_block(
-            after=None, id="b0001", sentence_id="s0001", markdown="First.", citations=list(citation)
-        )
-    )
-    assert _ok(
-        session.add_block(
-            after="b0001", id="b0002", sentence_id="s0002", markdown="Second.", citations=[]
-        )
-    )
+    assert session.add_block(markdown="First.", citations=list(citation)) == {
+        "ok": True,
+        "id": "b0001",
+        "sentence_id": "s0001",
+    }
+    assert session.add_block(markdown="Second.", citations=[]) == {
+        "ok": True,
+        "id": "b0002",
+        "sentence_id": "s0002",
+    }
     assert _ok(session.move_block(id="b0002", after=None))
     assert draft.document["head"] == "b0002"
     assert _ok(session.update_sentence(id="s0001", markdown="First, revised."))
@@ -84,11 +73,10 @@ def test_move_remove_and_citation_tools() -> None:
     assert draft.document["sentences"]["s0002"]["citations"] == citation
     assert _ok(session.update_citations(id="s0002", citations=[]))
     assert draft.document["sentences"]["s0002"]["citations"] == []
-    assert _ok(
-        session.add_sentence(
-            block_id="b0001", after=None, id="s0003", markdown="More.", citations=[]
-        )
-    )
+    assert session.add_sentence(block_id="b0001", after=None, markdown="More.", citations=[]) == {
+        "ok": True,
+        "id": "s0003",
+    }
     assert _ok(session.remove_sentence(id="s0003"))
     assert "s0003" not in draft.document["sentences"]
     assert _ok(session.remove_block(id="b0002"))
@@ -114,16 +102,6 @@ def test_invalid_tool_calls_leave_the_draft() -> None:
     )
     assert draft.session.update_sentence(id="s0001", markdown="   ")["error"] == "markdown is empty"
     assert (
-        draft.session.add_block(
-            after=None,
-            id="b9999",
-            sentence_id="s0002",
-            markdown="Nope.",
-            citations=[],
-        )["error"]
-        == "block id is not reserved"
-    )
-    assert (
         draft.session.update_sentence(id="s9999", markdown="Missing.")["error"]
         == "unknown sentence"
     )
@@ -136,7 +114,13 @@ def test_bad_citation_and_speaker_token_reject_the_call() -> None:
         "kind": "session_memory",
         "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
     }
-    assert "error" in draft.session.add_citations(id="s0001", citations=[foreign])
+    assert draft.session.add_citations(id="s0001", citations=[foreign])["error"] == (
+        "citation is not in this call"
+    )
+    wrong_kind = {"kind": "memory", "id": _MEMORY_ID}
+    assert draft.session.add_citations(id="s0001", citations=[wrong_kind])["error"] == (
+        "citation kind must be session_memory"
+    )
     assert draft.session.update_sentence(id="s0001", markdown="{@user:7} said it.")["error"]
     assert draft.session.update_sentence(id="s0001", markdown="{@speaker:} said it.")["error"]
     assert draft.session.update_sentence(id="s0001", markdown="{Alice} said it.")["error"]
@@ -145,6 +129,21 @@ def test_bad_citation_and_speaker_token_reject_the_call() -> None:
     assert draft.session.update_sentence(id="s0001", markdown="{@speaker:7 said it.")["error"]
     assert _ok(draft.session.update_sentence(id="s0001", markdown="No person here."))
     assert draft.document["sentences"]["s0001"]["markdown"] == "No person here."
+
+
+def test_add_block_stops_when_no_block_id_remains() -> None:
+    draft = _draft()
+    _begin(draft, blocks=["b0001"])
+    assert draft.session.add_block(
+        markdown="Opened.",
+        citations=[],
+    ) == {"ok": True, "id": "b0001", "sentence_id": "s0001"}
+    exhausted = draft.session.add_block(
+        markdown="Nope.",
+        citations=[],
+    )
+    assert exhausted == {"error": "block id is not reserved"}
+    assert list(draft.document["blocks"]) == ["b0001"]
 
 
 def test_a_broken_chain_fails_the_check() -> None:
@@ -174,45 +173,30 @@ def test_a_broken_chain_fails_the_check() -> None:
         assert_chain(skipped)
 
 
-def test_reintroducing_a_removed_block_id_in_the_same_call_is_rejected() -> None:
+def test_a_removed_block_id_is_not_issued_again() -> None:
     draft = _draft()
-    _begin(draft)
-    assert _ok(
-        draft.session.add_block(
-            after=None,
-            id="b0001",
-            sentence_id="s0001",
-            markdown="Opened.",
-            citations=[],
-        )
-    )
+    _begin(draft, blocks=["b0001", "b0002", "b0003"])
+    assert draft.session.add_block(
+        markdown="Opened.",
+        citations=[],
+    ) == {"ok": True, "id": "b0001", "sentence_id": "s0001"}
     assert _ok(draft.session.remove_block(id="b0001"))
-    reused = draft.session.add_block(
-        after=None,
-        id="b0001",
-        sentence_id="s0002",
+    assert draft.session.add_block(
         markdown="Again.",
         citations=[],
-    )
-    assert reused == {"error": "block id is already used"}
-    assert draft.document["blocks"] == {}
-    spent_sentence = draft.session.add_block(
-        after=None,
-        id="b0002",
-        sentence_id="s0001",
-        markdown="Again.",
-        citations=[],
+    ) == {"ok": True, "id": "b0002", "sentence_id": "s0002"}
+    assert "b0001" not in draft.document["blocks"]
+    spent_sentence = draft.call(
+        "add_block",
+        {
+            "id": "b0003",
+            "after": None,
+            "sentence_id": "s0001",
+            "markdown": "Again.",
+            "citations": [],
+        },
     )
     assert spent_sentence == {"error": "sentence id is already used"}
-    assert _ok(
-        draft.session.add_block(
-            after=None,
-            id="b0002",
-            sentence_id="s0002",
-            markdown="Next.",
-            citations=[],
-        )
-    )
 
 
 def test_operation_set_rejects_a_reintroduced_block_id() -> None:
@@ -296,24 +280,16 @@ def test_read_report_over_budget_returns_block_ids_and_headings() -> None:
         now=_NOW,
     )
     _begin(draft)
-    assert _ok(
-        draft.session.add_block(
-            after=None,
-            id="b0001",
-            sentence_id="s0001",
-            markdown="# Plan",
-            citations=[],
-        )
-    )
-    assert _ok(
-        draft.session.add_sentence(
-            block_id="b0001",
-            after="s0001",
-            id="s0002",
-            markdown="A long sentence that exceeds the budget.",
-            citations=[],
-        )
-    )
+    assert draft.session.add_block(
+        markdown="# Plan",
+        citations=[],
+    ) == {"ok": True, "id": "b0001", "sentence_id": "s0001"}
+    assert draft.session.add_sentence(
+        block_id="b0001",
+        after="s0001",
+        markdown="A long sentence that exceeds the budget.",
+        citations=[],
+    ) == {"ok": True, "id": "s0002"}
     outline = draft.session.read_report()
     assert outline["block_ids"] == ["b0001"]
     headings = outline["headings"]
@@ -369,15 +345,10 @@ def _begin(
 def _started() -> Draft:
     draft = _draft()
     _begin(draft)
-    assert _ok(
-        draft.session.add_block(
-            after=None,
-            id="b0001",
-            sentence_id="s0001",
-            markdown="Opened.",
-            citations=[{"kind": "session_memory", "id": _MEMORY_ID}],
-        )
-    )
+    assert draft.session.add_block(
+        markdown="Opened.",
+        citations=[{"kind": "session_memory", "id": _MEMORY_ID}],
+    ) == {"ok": True, "id": "b0001", "sentence_id": "s0001"}
     return draft
 
 
