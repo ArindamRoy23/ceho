@@ -80,6 +80,8 @@ def _one_citation(item: object, allowed: Mapping[str, SessionMemory]) -> Citatio
         raise DraftError("citation is invalid")
     kind = item.get("kind")
     memory_id = item.get("id")
-    if kind != "session_memory" or not isinstance(memory_id, str) or memory_id not in allowed:
+    if kind != "session_memory":
+        raise DraftError("citation kind must be session_memory")
+    if not isinstance(memory_id, str) or memory_id not in allowed:
         raise DraftError("citation is not in this call")
     return {"kind": "session_memory", "id": memory_id}
