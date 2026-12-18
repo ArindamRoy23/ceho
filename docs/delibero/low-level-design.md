@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, and topic reports. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, topic reports, and the browser reader. The browser API is pending. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -535,6 +535,30 @@ Opening a report returns the document and the comparison. `behind` is computed i
 
 Logs carry `topic_id`, `project_id`, `topic_run_id`, and the bus ids. They omit the document, the memory text, and the prompt.
 
+## Topics reader
+
+[Frontend issue #108](https://github.com/ArindamRoy23/ceho/issues/108) adds two lazy routes in `frontend/`. The live reader at `/delibero` expects the [Delibero HTTP service in #107](https://github.com/ArindamRoy23/ceho/issues/107). The worker still has no HTTP listener. The independent `/delibero/demo` route supplies an in-memory implementation of the same reader interface and a synthetic clip. A service error never selects that implementation.
+
+### Browser boundary
+
+Every live Topics request goes to the same-origin `/api/delibero` prefix. The reader reuses an existing control credential. Direct sign-in posts the email and password to `/api/delibero/login`. Delibero must forward authentication to CEHO and return the existing login response. The browser sends the bearer credential on reads. Delibero verifies access on each request and mediates any upstream calls, including playback. The browser rejects redirects. A 401 clears the credential. Missing and denied content share the same unavailable state.
+
+The read paths below are relative to `/api/delibero`. Each id occupies one encoded path segment.
+
+| GET | Reader input |
+| --- | --- |
+| `/projects` | Accessible projects with id and name |
+| `/projects/{project}/topics` | Topic ids, subjects and update times, newest first |
+| `/projects/{project}/topics/{topic}` | The report above plus a `speaker_names` map keyed by session speaker id |
+| `…/topics/{topic}/sentences/{sentence}/citations` | Session memories and supporting transcript turns for one sentence |
+| `…/sentences/{sentence}/sessions/{session}/turns/{turn}/audio` | Audio bytes clipped to that turn |
+
+### Rendering and citation lifetime
+
+The reader validates both linked lists before rendering. It walks from each head, checking back links, sentence ownership, cycles and unreachable nodes. It numbers memory ids by first appearance and renders headings and inline Markdown without raw HTML, embedded images or external links. Unlinked speaker tokens render as unnamed speakers.
+
+Hover, focus or tap opens one sentence at a time. The reader matches returned memories to the sentence's citation ids, in document order. Missing support stays unavailable. Each turn carries the quote, speaker id, session and turn ids, UTC bounds and `audio_available`. Only a playback request fetches bytes. The audio element uses a temporary object URL that the reader revokes on unmount. Closing a citation or changing scope cancels outstanding reads. The reader requests fresh support on the next open.
+
 ## What this slice does not decide
 
-Removal filters, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. Revision `a91c0e7b4d25` creates the topic tables. Startup does not. This document does not copy the issue's acceptance criteria.
+Removal filters, Ask, the vote, and server-side citation resolution are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. Revision `a91c0e7b4d25` creates the topic tables. Startup does not. This document does not copy the issue's acceptance criteria.

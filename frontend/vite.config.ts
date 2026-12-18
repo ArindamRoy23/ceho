@@ -33,6 +33,7 @@ export default defineConfig({
       "/login": proxyApiPosts(apiProxy),
       "/sessions": proxyApiPosts(apiProxy),
       "/health": apiProxy,
+      "/api/delibero/": process.env.DELIBERO_DEV_PROXY ?? "http://127.0.0.1:8001",
     },
   },
   test: {

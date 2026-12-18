@@ -27,7 +27,10 @@ function AppShell() {
             CEHO
           </Link>
           <div className="flex items-center gap-4 text-sm text-muted-foreground">
-            <span>User {credential?.user_id}</span>
+            <Link to="/delibero" className="text-foreground hover:underline">
+              Delibero topics
+            </Link>
+            <span className="hidden sm:inline">User {credential?.user_id}</span>
             <Button type="button" variant="ghost" onClick={logOut}>
               Log out
             </Button>

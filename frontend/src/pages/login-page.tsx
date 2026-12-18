@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { Navigate, useNavigate } from "react-router";
+import { Link, Navigate } from "react-router";
 import { login } from "@/api/client.ts";
 import { useCredential } from "@/auth/credential-context.tsx";
 import { FormField } from "@/components/form-field.tsx";
@@ -7,25 +7,25 @@ import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent, CardHeader } from "@/components/ui/card.tsx";
 
 export function LoginPage() {
-  const { credential, setCredential } = useCredential();
-  const navigate = useNavigate();
+  const { credential } = useCredential();
+  if (credential) return <Navigate to="/" replace />;
+  return <SignInForm authenticate={login} />;
+}
+
+export function SignInForm({ authenticate }: { authenticate: typeof login }) {
+  const { setCredential } = useCredential();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  if (credential) {
-    return <Navigate to="/" replace />;
-  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      const issued = await login(email, password);
+      const issued = await authenticate(email, password);
       setCredential(issued);
-      navigate("/", { replace: true });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "login failed");
     } finally {
@@ -70,6 +70,9 @@ export function LoginPage() {
           </form>
         </CardContent>
       </Card>
+      <Link className="mt-5 text-center text-sm underline underline-offset-4" to="/delibero/demo">
+        Explore sample Delibero topics
+      </Link>
     </main>
   );
 }
