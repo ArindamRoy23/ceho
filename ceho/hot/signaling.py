@@ -13,7 +13,7 @@ import hmac
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 
 from ceho.logging import get_logger
@@ -52,7 +52,7 @@ def issue_signaling_credential(
     moment = _aware(now)
     expires_at = datetime.fromtimestamp(
         int((moment + timedelta(seconds=ttl_seconds)).timestamp()),
-        timezone.utc,
+        UTC,
     )
     body = _body(
         tenant_id=tenant_id,
@@ -74,7 +74,7 @@ def read_signaling_credential(
     """Return the session binding in a credential that has not expired."""
     moment = _aware(now)
     payload = _payload(credential, secret)
-    expires_at = datetime.fromtimestamp(payload["exp"], timezone.utc)
+    expires_at = datetime.fromtimestamp(payload["exp"], UTC)
     if moment >= expires_at:
         _reject("expired")
     return SignalingGrant(

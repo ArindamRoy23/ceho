@@ -36,6 +36,21 @@ def test_upgrade_creates_the_schemas_and_a_second_upgrade_does_nothing(
                 "delibero_topic",
                 "delibero_vote",
             ]
+            assert (
+                connection.execute(
+                    text("SELECT nspname FROM pg_namespace WHERE nspname = 'pydantic_ai'")
+                ).scalar()
+                == "pydantic_ai"
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT table_name FROM information_schema.tables "
+                        "WHERE table_schema = 'pydantic_ai' AND table_type = 'BASE TABLE'"
+                    )
+                ).all()
+                == []
+            )
             assert connection.execute(
                 text(
                     "SELECT table_name FROM information_schema.tables "

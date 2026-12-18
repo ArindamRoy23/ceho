@@ -8,9 +8,11 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
+from pydantic_ai_harness import StepPersistence
 from pydantic_ai_litellm import LiteLLMModel
 
 from delibero.topic.report.draft import EditorSession
+from delibero.topic.run.persistence import step_persistence
 from delibero.topic.types import TopicError
 
 _ROUTER_PROMPT = (
@@ -79,6 +81,12 @@ class EditorOutput(BaseModel):
     accept: bool
 
 
+def _capabilities(database_url: str | None, agent_name: str) -> list[StepPersistence] | None:
+    if database_url is None:
+        return None
+    return [step_persistence(database_url, agent_name)]
+
+
 def router_system_prompt() -> str:
     """The router instructions. Unassigned memories are allowed, and strict has no new subjects."""
     return _ROUTER_PROMPT
@@ -92,12 +100,19 @@ def editor_system_prompt() -> str:
 class PydanticRouter:
     """One structured router call. It has no tools."""
 
-    def __init__(self, model_id: str, *, model: Model | None = None) -> None:
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        model: Model | None = None,
+        database_url: str | None = None,
+    ) -> None:
         selected: Model = model if model is not None else LiteLLMModel(model_id)
         self._agent: Agent[None, RouterOutput] = Agent(
             selected,
             output_type=RouterOutput,
             system_prompt=_ROUTER_PROMPT,
+            capabilities=_capabilities(database_url, "topic_router"),
         )
 
     def route(self, prompt: str) -> dict[str, object]:
@@ -109,13 +124,20 @@ class PydanticRouter:
 class PydanticEditor:
     """One editor call. Tools append to the draft the poller passes in."""
 
-    def __init__(self, model_id: str, *, model: Model | None = None) -> None:
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        model: Model | None = None,
+        database_url: str | None = None,
+    ) -> None:
         selected: Model = model if model is not None else LiteLLMModel(model_id)
         self._agent: Agent[EditorSession, EditorOutput] = Agent(
             selected,
             deps_type=EditorSession,
             output_type=EditorOutput,
             system_prompt=_EDITOR_PROMPT,
+            capabilities=_capabilities(database_url, "topic_editor"),
         )
         _register_tools(self._agent)
 

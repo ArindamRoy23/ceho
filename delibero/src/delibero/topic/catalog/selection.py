@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from delibero.topic.types import IngestMark, SessionMemory
 
@@ -82,5 +82,5 @@ def _finished_at(mark: IngestMark) -> datetime | None:
     if mark.status not in {"done", "failed"} or not isinstance(moment, datetime):
         return None
     if moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
+        return moment.replace(tzinfo=UTC)
     return moment

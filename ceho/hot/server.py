@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, TypeVar
 from uuid import uuid4
 
@@ -154,7 +154,7 @@ def create_app(
     app.state.login_accounts = login_accounts
     app.state.control_store = control_store
     app.state.presence = PresenceBook()
-    app.state.now = now or (lambda: datetime.now(timezone.utc))
+    app.state.now = now or (lambda: datetime.now(UTC))
     app.state.turn = turn or _turn_from_settings(active_settings)
     app.state.peer_factory = peer_factory or _peer_with_relay
     app.state.peers = {}

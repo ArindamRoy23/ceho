@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -26,7 +26,7 @@ from ceho.hot.session import FinalizeTranscript, finalize_transcript
 from ceho.models import OutboxEvent
 from tests.conftest import ActiveSession, as_table
 
-OCCURRED_AT = datetime(2026, 10, 31, 9, 0, tzinfo=timezone.utc)
+OCCURRED_AT = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
 
 
 def _envelope(

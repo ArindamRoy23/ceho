@@ -182,6 +182,7 @@ class PipelineContractTest(unittest.TestCase):
         kwargs = cast(Any, processor)._build_connect_kwargs()
         self.assertEqual(kwargs["language"], "en")
         self.assertEqual(kwargs["diarize"], "true")
+        self.assertEqual(kwargs["vad_events"], "false")
 
 
 class DirectSourceRunTest(unittest.IsolatedAsyncioTestCase):

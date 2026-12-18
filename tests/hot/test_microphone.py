@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import AsyncIterator, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,7 +35,7 @@ from tests.hot.conftest import MemoryControlStore, hot_settings
 from tests.hot.test_offer import ANSWER, OFFER, _session, _signaling, _Turn
 from tests.hot.test_session_api import NOW
 
-_STARTED = datetime(2026, 10, 31, 9, 0, tzinfo=timezone.utc)
+_STARTED = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
 _PHRASE = "secret phrase"
 
 

@@ -132,8 +132,8 @@ def _poll_topics(
         ready = clients
         if ready is None:
             ready = (
-                PydanticRouter(settings.llm_model_id),
-                PydanticEditor(settings.llm_model_id),
+                PydanticRouter(settings.llm_model_id, database_url=settings.database_url),
+                PydanticEditor(settings.llm_model_id, database_url=settings.database_url),
                 QdrantMemorySource(QdrantHttpTransport(settings.qdrant_url)),
             )
         router, editor, memories = ready

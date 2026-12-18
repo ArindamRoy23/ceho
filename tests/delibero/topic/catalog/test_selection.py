@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from delibero.topic.catalog.selection import quiet_elapsed, select_delta, target_bus_id
 from delibero.topic.types import IngestMark, SessionMemory
 
-_NOW = datetime(2026, 12, 9, 14, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 9, 14, 0, tzinfo=UTC)
 
 
 def test_unfinished_message_blocks_later_finished_ids() -> None:

@@ -10,7 +10,7 @@ or bus id in the body.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import wraps
 from types import MappingProxyType
 from typing import TypeVar
@@ -45,7 +45,7 @@ class DenialResponse:
     """Uniform denial / not-found response returned to callers."""
 
     status_code: int = DENIAL_STATUS
-    body: Mapping[str, str] = DENIAL_BODY
+    body: Mapping[str, str] = field(default_factory=lambda: DENIAL_BODY)
 
 
 @dataclass(frozen=True)

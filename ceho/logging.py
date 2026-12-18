@@ -8,7 +8,7 @@ import os
 import sys
 import traceback
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import TracebackType
 
 from dotenv import load_dotenv
@@ -176,7 +176,7 @@ def _level_name(environment: Mapping[str, str] | None) -> str:
 
 
 def _timestamp(created: float) -> str:
-    moment = datetime.fromtimestamp(created, tz=timezone.utc)
+    moment = datetime.fromtimestamp(created, tz=UTC)
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
@@ -232,11 +232,7 @@ def _loguru_sink(message: object) -> None:
     if level_name not in _LEVELS:
         return
     moment = record.get("time")
-    created = (
-        moment.timestamp()
-        if isinstance(moment, datetime)
-        else datetime.now(timezone.utc).timestamp()
-    )
+    created = moment.timestamp() if isinstance(moment, datetime) else datetime.now(UTC).timestamp()
     line = _json_line(
         created,
         str(level_name),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -33,7 +33,7 @@ from ceho.models import MediaObject, Transcript
 from tests.conftest import ActiveSession, as_table
 from tests.hot.test_config import _environment
 
-_STARTED = datetime(2026, 10, 31, 9, 0, tzinfo=timezone.utc)
+_STARTED = datetime(2026, 10, 31, 9, 0, tzinfo=UTC)
 _ONE_BYTE_PER_MS = DirectSourcePipelineConfig(sample_rate=1000, sample_width=1, channels=1)
 
 

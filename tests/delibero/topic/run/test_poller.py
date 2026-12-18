@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import cast
 from uuid import uuid4
 
@@ -35,7 +35,7 @@ _TENANT = "tenant-1"
 _PROJECT = "project-1"
 _OTHER = "project-2"
 _MEMORY = "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"
-_FINISHED = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+_FINISHED = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 _NOW = _FINISHED + timedelta(seconds=120)
 
 
