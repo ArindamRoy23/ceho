@@ -43,7 +43,7 @@ def test_upgrade_creates_the_schemas_and_a_second_upgrade_does_nothing(
                     "ORDER BY table_name"
                 )
             ).scalars().all() == ["alembic_version", "ingest_run", "ingest_step", "project"]
-            assert (
+            assert sorted(
                 connection.execute(
                     text(
                         "SELECT table_schema, table_name FROM information_schema.tables "
@@ -52,8 +52,12 @@ def test_upgrade_creates_the_schemas_and_a_second_upgrade_does_nothing(
                         "AND table_type = 'BASE TABLE'"
                     )
                 ).all()
-                == []
-            )
+            ) == [
+                ("delibero_topic", "project_mode"),
+                ("delibero_topic", "report"),
+                ("delibero_topic", "topic"),
+                ("delibero_topic", "topic_run"),
+            ]
             columns = connection.execute(
                 text(
                     "SELECT column_name, data_type, is_nullable "

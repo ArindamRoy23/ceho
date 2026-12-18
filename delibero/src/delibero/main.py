@@ -7,14 +7,20 @@ import threading
 from collections.abc import Mapping
 from types import FrameType
 
+from sqlalchemy import Engine
+
 from delibero.config import ConfigurationError, Settings, process_environment
 from delibero.logging import LoggingConfigurationError, configure, get_logger
 from delibero.pipeline.accept import ChunkPoints
 from delibero.pipeline.handlers import build_pipeline
 from delibero.pipeline.steps import reset_stale_claims
 from delibero.pipeline.worker import StepHandlers, run_iteration
+from delibero.topic.run.agents import PydanticEditor, PydanticRouter
+from delibero.topic.run.memories import QdrantMemorySource
+from delibero.topic.run.poller import poll_tenant
 from delibero.utils.bus import BusReader, PgmqBusReader
 from delibero.utils.db import create_database_engine, database_reachable
+from delibero.utils.qdrant.transport import QdrantHttpTransport
 
 logger = get_logger(__name__)
 
@@ -73,6 +79,7 @@ def run(
                 reset_stale_claims(connection)
 
         iterations = 0
+        topic_clients: tuple[PydanticRouter, PydanticEditor, QdrantMemorySource] | None = None
         while not stop.is_set():
             if max_iterations is not None and iterations >= max_iterations:
                 break
@@ -85,6 +92,9 @@ def run(
                     handlers=step_handlers,
                     stop_event=stop,
                 )
+            if stop.is_set():
+                break
+            topic_clients = _poll_topics(engine, settings, topic_clients)
             iterations += 1
             if max_iterations is not None and iterations >= max_iterations:
                 break
@@ -110,6 +120,36 @@ def _install_stop_signals() -> threading.Event:
     signal.signal(signal.SIGINT, _handle_signal)
     signal.signal(signal.SIGTERM, _handle_signal)
     return stop
+
+
+def _poll_topics(
+    engine: Engine,
+    settings: Settings,
+    clients: tuple[PydanticRouter, PydanticEditor, QdrantMemorySource] | None,
+) -> tuple[PydanticRouter, PydanticEditor, QdrantMemorySource] | None:
+    """Run one topic pass. A failure is logged and does not stop the ingest loop."""
+    try:
+        ready = clients
+        if ready is None:
+            ready = (
+                PydanticRouter(settings.llm_model_id),
+                PydanticEditor(settings.llm_model_id),
+                QdrantMemorySource(QdrantHttpTransport(settings.qdrant_url)),
+            )
+        router, editor, memories = ready
+        poll_tenant(
+            engine,
+            tenant_id=settings.tenant_id,
+            quiet_seconds=settings.topic_quiet_seconds,
+            char_budget=settings.topic_input_char_budget,
+            memories=memories,
+            router=router,
+            editor=editor,
+        )
+    except Exception:
+        logger.exception("topic poll failed")
+        return clients
+    return ready
 
 
 def main() -> None:

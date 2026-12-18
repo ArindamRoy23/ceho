@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from delibero.config import (
     DEFAULT_POLL_INTERVAL_SECONDS,
+    DEFAULT_TOPIC_INPUT_CHAR_BUDGET,
+    DEFAULT_TOPIC_QUIET_SECONDS,
     ConfigurationError,
     Settings,
     process_environment,
@@ -24,6 +26,8 @@ def test_settings_read_only_the_delibero_database_url() -> None:
     assert settings.qdrant_url == "http://qdrant:6333"
     assert settings.llm_model_id == "openrouter/anthropic/claude-3.5-sonnet"
     assert settings.poll_interval_seconds == DEFAULT_POLL_INTERVAL_SECONDS
+    assert settings.topic_quiet_seconds == DEFAULT_TOPIC_QUIET_SECONDS
+    assert settings.topic_input_char_budget == DEFAULT_TOPIC_INPUT_CHAR_BUDGET
     assert not hasattr(settings, "producer_database_url")
     assert not hasattr(settings, "sparse_encoder_id")
     assert not hasattr(settings, "openrouter_api_key")
@@ -36,6 +40,8 @@ def test_settings_read_only_the_delibero_database_url() -> None:
         "qdrant_url",
         "llm_model_id",
         "poll_interval_seconds",
+        "topic_quiet_seconds",
+        "topic_input_char_budget",
     }
 
 
@@ -112,6 +118,34 @@ def test_invalid_poll_interval_names_the_setting(value: str) -> None:
 def test_poll_interval_defaults_when_unset() -> None:
     settings = Settings.from_environment(_environment())
     assert settings.poll_interval_seconds == DEFAULT_POLL_INTERVAL_SECONDS
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "nan", "inf"])
+def test_invalid_topic_quiet_seconds_names_the_setting(value: str) -> None:
+    with pytest.raises(
+        ConfigurationError,
+        match="DELIBERO_TOPIC_QUIET_SECONDS must be a positive number",
+    ):
+        Settings.from_environment(_environment(DELIBERO_TOPIC_QUIET_SECONDS=value))
+
+
+def test_topic_quiet_seconds_defaults_to_60() -> None:
+    settings = Settings.from_environment(_environment())
+    assert settings.topic_quiet_seconds == 60
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
+def test_invalid_topic_char_budget_names_the_setting(value: str) -> None:
+    with pytest.raises(
+        ConfigurationError,
+        match="DELIBERO_TOPIC_INPUT_CHAR_BUDGET must be a positive number",
+    ):
+        Settings.from_environment(_environment(DELIBERO_TOPIC_INPUT_CHAR_BUDGET=value))
+
+
+def test_topic_char_budget_defaults_to_100000() -> None:
+    settings = Settings.from_environment(_environment())
+    assert settings.topic_input_char_budget == DEFAULT_TOPIC_INPUT_CHAR_BUDGET
 
 
 def test_dotenv_is_loaded_from_config_only() -> None:

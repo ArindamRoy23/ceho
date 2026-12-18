@@ -7,6 +7,7 @@ consulted, so a hot migration and a Delibero migration cannot share a history.
 import os
 from logging.config import fileConfig
 
+import delibero.topic.store.models  # noqa: F401
 from delibero.pipeline.models import SCHEMAS, Base
 from delibero.utils.db import postgres_driver_url
 from sqlalchemy import engine_from_config, pool, text

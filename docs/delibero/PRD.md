@@ -24,7 +24,7 @@ The first version is one hot producer and this one cold product. Ask, vote, and 
 
 Delibero listens to the events hot publishes. It does not listen to live guesses. It keeps passages and claims so a sentence can point at the turns it came from, and it keeps three things a person uses: topic reports, answers, and votes.
 
-A topic report is an edition. Hot can keep publishing after the edition is written. The edition stays as written until a person asks an agent to open or refresh it. The report shows whether that edition has consumed the project's published events. When a source session is removed, Delibero drops what it stored from that session. The next edition, when someone asks for it, is built without that session.
+A topic report is an edition. Hot can keep publishing after the edition is written. The edition stays as written until the topic poller runs. Opening a report shows whether the last topic run has consumed the project's published events. When a source session is removed, Delibero drops what it stored from that session. The next edition, written by that poller, is built without that session.
 
 The live session runtime is the first producer of those events. A recording upload is the same kind of session, published by hot. Delibero does not join a media session.
 
@@ -41,7 +41,7 @@ Hot owns accounts and project membership. Delibero does not have a second user l
 1. **Published text in, cited knowledge out.** A live guess stays with the producer. Delibero accepts a turn when the producer publishes it as finished.
 2. **A claim is the unit of truth.** A report sentence and a chat answer each carry the source turns they rest on. The prose and the claims are stored separately.
 3. **Redelivery is normal.** The bus repeats events. A second delivery of the same event changes nothing.
-4. **Removal drops the source.** Deleting a session drops the passages and claims that came only from it. Reports and stored answers are not rewritten because that event arrived. They show that their support changed, and a new edition is written when a person asks.
+4. **Removal drops the source.** Deleting a session drops the passages and claims that came only from it. Reports and stored answers are not rewritten inside the ingest pipeline. They show that their support changed. The topic poller writes the next edition.
 5. **Writers are replaceable.** The passage indexer, the topic agent, the ask agent, and the vote judges share a trigger and a record shape. Their internal logic can be swapped without changing the records they write.
 6. **Identity is borrowed.** Hot is the login service and the owner of projects and people. Delibero stores the hot user id on the chats, votes, and report requests that belong to that person. It does not write the project.
 7. **Confidence is several judges.** A vote's confidence is the agreement of more than one judgment. A single model score is not the product's confidence.
@@ -74,7 +74,7 @@ Ordering for one session follows the producer sequence. Timestamps order the spo
 | Event | When |
 | --- | --- |
 | `passage.embedded` | A finished turn has been accepted into the passage index |
-| `topic.updated` | A person asked, and an agent wrote a new report edition |
+| `topic.updated` | The topic poller finished a run that wrote a new report edition |
 | `chat.answered` | A chat reply was stored, with its claims |
 | `vote.ready` | A person's question and choices were scored |
 
@@ -90,7 +90,7 @@ All of these live in Delibero's store. None of them are rows in the producer's s
 
 - **Passage.** One finished turn, kept so Ask can retrieve it by words and by similarity. Each passage points at one `transcript.created` event.
 - **Claim.** One source span: producer event id, tenant, project, session, speaker, person when linked, start, end, and the quoted text. A report sentence or an answer references claims. It does not bury the source inside the sentence.
-- **Topic report.** The document a person reads. It has a subject, the sessions it covers, the time span, the prose, the claims, and a fingerprint of every published event the edition consumed. Consumed includes an event the agent considered and left out of the prose. Editions accumulate. The previous text remains.
+- **Topic report.** The document a person reads. It has a subject, the prose, and the claims. Editions accumulate. The previous text remains. The fingerprint belongs to the last topic run for the project, and every topic shares it. Consumed includes an event the run considered and left out of the prose.
 - **Topic proposal.** A subject detection suggests, or a person names, before an agent has written an edition. A proposal is not a report.
 - **Answer.** The stored reply to one chat question. The reply text and its claims are separate. It stays as stored until a person asks again.
 - **Vote.** One question a person submitted, the choices they offered, and the result for each person in the project in each session over time.
@@ -98,15 +98,15 @@ All of these live in Delibero's store. None of them are rows in the producer's s
 
 Provenance across the producer boundary is the producer event id together with tenant, project, session, and sequence, copied onto the claim. Delibero never infers that link by joining the producer's database.
 
-The fingerprint of an edition is compared with a fingerprint of the project's published events now. The report is behind when they differ. The screen uses that comparison. It does not treat a live guess as an event, because hot does not publish one.
+The fingerprint of the last completed topic run is compared with the project's published events when a person opens a report. Every topic is behind when they differ. The screen uses that comparison. It does not treat a live guess as an event, because hot does not publish one.
 
 ## 7. How a report gets written
 
-Detection may propose a subject from the published turns. A person may name a subject and ask the agent to open it. Either way, an agent writes the first edition, prose and citations together. A person reads that edition and does not edit it.
+A person may name a subject. The project mode may also let the router open a subject. An editor writes the edition, prose and citations together. A person reads that edition and does not edit it.
 
-A later published event does not write another edition. It makes the current edition behind, because the edition has not consumed that event. A person asks the agent to refresh. The agent writes the next edition and records every published event it considered, including events it left out of the prose. If the fingerprint covered only the cited events, a session the agent correctly ignored would leave the report behind forever.
+A later published event does not by itself write another edition. It makes the last topic run behind, because that run has not consumed the event. The poller writes the next edition and records every published event the run considered, including events left out of the prose. The fingerprint is that run, so a topic the router correctly ignored does not stay behind on its own.
 
-A pin that keeps a topic current by itself is not in this version.
+The poller is the only refresh. A person does not ask for one.
 
 ## 8. Features
 
@@ -136,11 +136,11 @@ The result is a `vote.ready` event. A separate page of memories about one person
 
 ### 8.3 Topic reports
 
-A report is the cited document for one subject. Each edition is prose plus claims. The report lists the sessions and the time span it covers, and whether its fingerprint matches the project's published events.
+A report is the cited document for one subject. Each edition is prose plus claims. Opening it shows whether the last topic run matches the project's published events.
 
-Refreshing after new events, a retraction, a removal, or a voice link writes a new edition and keeps the previous one.
+The poller writes the next edition after new events, a retraction, a removal, or a voice link, and keeps the previous edition.
 
-**Done when:** a reader can open any sentence in the current edition and land on the turn text that supports it, a published event hot adds afterward leaves that edition in place and marks it behind, and a retracted turn is absent from the next edition.
+**Done when:** a reader can open any sentence in the current edition and land on the support for it, a published event hot adds afterward leaves that edition in place until the poller runs, and a retracted turn is absent from the next edition.
 
 ## 9. Session removal and access
 
@@ -149,8 +149,8 @@ Refreshing after new events, a retraction, a removal, or a voice link writes a n
 On that event Delibero:
 
 1. Deletes passages, claims, and judgments whose only source is that session.
-2. Marks every report and answer that consumed or cited the session as behind.
-3. Leaves the written edition in place until a person asks for the next one.
+2. Marks answers that consumed or cited the session as behind. A report is behind when the last topic run is behind the project.
+3. Leaves the written edition in place until the topic poller writes the next one.
 4. Emits the withdrawal of the dropped claims.
 
 A citation whose claim was dropped no longer presents that turn as support. The quote is not kept after the removal has been applied. A revision or a retraction uses the same path for the one turn: replace or drop the claim, and mark dependents behind, without writing a new edition.
@@ -171,7 +171,7 @@ Playback of the audio, when a citation offers it, is served from hot. Delibero k
 
 Hot is the authority for accounts, project membership, and who a speaker is. Delibero stores a hot user id as an external principal.
 
-When hot has not linked a speaker, Delibero keeps that speaker distinct and does not invent a person. A later `speaker.linked` event is the link, including a merge or an unlink. Stance rows and the name shown on a citation follow that event. A report edition that has not consumed it is behind. Its prose is not rewritten until a person asks.
+When hot has not linked a speaker, Delibero keeps that speaker distinct and does not invent a person. A later `speaker.linked` event is the link, including a merge or an unlink. Stance rows and the name shown on a citation follow that event. A report is behind when the last topic run has not consumed it. Its prose is rewritten when the poller next runs.
 
 Delibero does not authenticate the person and does not read hot's tables. A screen that reads or asks presents the login hot issued. Delibero trusts that presentation for the person, the role, and the projects.
 
@@ -185,7 +185,7 @@ An eval set is a fixed list of input events plus the expected shape of the outpu
 - claims that must be absent
 - for a vote, the choice a labeled person must receive, and a person who must not receive it
 
-The passage index is scored on whether the passage still points at the right turn after a logic change. A report edition is scored on citation precision, on staying unchanged until a refresh is requested, and on the next edition dropping a retracted turn. A vote is scored on agreement with the labeled choice and on not assigning a person who did not take it. Ask is scored on citation precision. A model that refuses to answer is later.
+The passage index is scored on whether the passage still points at the right turn after a logic change. A report edition is scored on citation precision, on staying unchanged until the poller runs, and on the next edition dropping a retracted turn. A vote is scored on agreement with the labeled choice and on not assigning a person who did not take it. Ask is scored on citation precision. A model that refuses to answer is later.
 
 A model swap is allowed when the eval set for that writer holds. The record shape stays the same.
 
@@ -207,7 +207,7 @@ These stay open because the product works either way:
 - Writing the producer's schema or importing the producer's code.
 - A fixed tool catalog. Slots exist. Named integrations do not ship with this version.
 - Narrowing Ask or a vote below the whole project.
-- A person editing report text, pinning a topic so that it refreshes itself, redacting a span, a model refusing to answer, and a separate page of memories about one person.
+- A person editing report text, redacting a span, a model refusing to answer, and a separate page of memories about one person.
 
 ## 15. Standing on its own
 

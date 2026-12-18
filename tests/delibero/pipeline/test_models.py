@@ -11,6 +11,7 @@ from delibero.pipeline.models import (
     IngestStep,
     Project,
 )
+from delibero.topic.store.models import ProjectMode, Report, Topic, TopicRun
 from sqlalchemy import CheckConstraint, ForeignKeyConstraint, Table, UniqueConstraint
 
 
@@ -19,7 +20,22 @@ def test_mapped_tables_are_the_control_plane() -> None:
         "delibero.project",
         "delibero.ingest_run",
         "delibero.ingest_step",
+        "delibero_topic.project_mode",
+        "delibero_topic.topic_run",
+        "delibero_topic.topic",
+        "delibero_topic.report",
     ]
+    topic = _table(Topic.__table__)
+    assert "fingerprint" not in topic.columns
+    assert topic.c.block_high.nullable is False
+    assert topic.c.sentence_high.nullable is False
+    topic_checks = _checks(topic)
+    assert topic_checks["topic_block_high_check"] == "block_high >= 0"
+    assert topic_checks["topic_sentence_high_check"] == "sentence_high >= 0"
+    assert ProjectMode.__table__.schema == "delibero_topic"
+    assert TopicRun.__table__.schema == "delibero_topic"
+    assert Topic.__table__.schema == "delibero_topic"
+    assert Report.__table__.schema == "delibero_topic"
     assert Project.__table__.schema == SCHEMA
     assert IngestRun.__table__.schema == SCHEMA
     assert IngestStep.__table__.schema == SCHEMA

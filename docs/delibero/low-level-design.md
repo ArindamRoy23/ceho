@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, and the access gate. Ask, topic reports, and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, and topic reports. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -48,7 +48,7 @@ Four schemas. The pipeline tables live in `delibero`. A feature issue adds table
 | Schema | What it holds now |
 | --- | --- |
 | `delibero` | `project`, `ingest_run`, `ingest_step` |
-| `delibero_topic` | nothing |
+| `delibero_topic` | `project_mode`, `topic_run`, `topic`, `report`. Revision `a91c0e7b4d25` creates them. |
 | `delibero_ask` | nothing |
 | `delibero_vote` | nothing |
 
@@ -202,6 +202,339 @@ Logs on this path carry `bus_msg_id`, `event_id`, `project_id`, and `attempt_cou
 
 Denial logs record `project_id` and `hot_user_id` at WARNING and omit document or quote content.
 
+## Topic reports
+
+Issue 76. The product shape is [section 8 of the high-level design](high-level-design.md). This section is the document, the two agents, and the tools. The code is `delibero.topic`. `report` is the linked document and the editor tools. `store` is the tables, the queries, and the leases. `catalog` chooses the delta, merges routes, and builds each prompt. `run` is the poller, the editor sequence, and the handlers that name a subject or open a report. The poller is not an ingest step. After each ingest iteration, `delibero.main` calls `poll_tenant`. A failure is logged as `topic poll failed` and the ingest loop continues. Ask and the vote stay out of it. Startup does not create the tables.
+
+### Tables
+
+Four tables, all in `delibero_topic`. `project_id` references `delibero.project`. A topic does not store a bus id.
+
+`project_mode` is one row per project. `mode` is `strict`, `loose`, or `agent`. A missing row is read as `strict`.
+
+`topic_run` is one poller pass. Rows are inserted, never updated, except `status` moving from `running` to `done` or `failed` and `finished_at` being set. `fingerprint` is the project bus id the pass judged. It stays null until the pass finishes. The last `done` row is the project's topic fingerprint. A `running` or `failed` row is not that fingerprint.
+
+| Column | |
+| --- | --- |
+| `id` | uuid, primary key |
+| `project_id` | text, references `delibero.project` |
+| `fingerprint` | bigint, null until the pass finishes |
+| `routing` | jsonb, the merged routing list |
+| `status` | `running`, `done`, or `failed` |
+| `started_at` | timestamptz |
+| `finished_at` | timestamptz, null while running |
+
+`topic` is the subject and the current document.
+
+| Column | |
+| --- | --- |
+| `id` | uuid, primary key |
+| `project_id` | text, references `delibero.project` |
+| `tenant_id` | text |
+| `subject` | text |
+| `origin` | `user` or `agent` |
+| `document` | jsonb |
+| `created_at` | timestamptz |
+
+`report` is one committed edit of one topic. Rows are inserted, never updated. `operations` is the list the editor accepted. `snapshot` is null, except every 20th report row for that topic stores a copy of `document`. Replay from the operations, using that snapshot when it is present, rebuilds the document.
+
+| Column | |
+| --- | --- |
+| `id` | uuid, primary key |
+| `topic_id` | uuid, references `topic` |
+| `operations` | jsonb |
+| `snapshot` | jsonb, null |
+| `created_at` | timestamptz |
+
+The editor's document and its report row commit in one transaction. The run's fingerprint commits only after every editor in that routing list has committed. A crash leaves the previous fingerprint. Editors that already committed stay committed. The retry sees those documents and the same memories.
+
+### The document
+
+The document is a doubly linked list of blocks. Each block is a doubly linked list of sentences. The first node has `prev` null. The last node has `next` null. A sentence belongs to one block. The server writes `prev`, `next`, `created_at`, and `updated_at`. The agent writes none of those. Any node the server rewrites, including a neighbor whose link changed, gets a new `updated_at`. Times are UTC, ISO-8601, millisecond precision, `Z` suffix.
+
+Block ids are `b` plus four digits, `b0001`. Sentence ids are `s` plus four digits, `s0001`. The counter is per topic. `topic.block_high` and `topic.sentence_high` are the highest ids that topic has issued. They start at 0 and never decrease. For each editor call, the server reserves the next 32 block ids and 64 sentence ids above the higher of the stored marks and the highest ids in the draft. These reservations stay out of the editor packet. Both insert tools draw from the same sentence list. Only successful inserts spend ids. Removing a node leaves its id spent. Later slices continue above the draft's high marks. Only a report commit advances the stored marks, so a discarded draft leaves its ids available for a retry.
+
+Memory ids are UUIDs. A speaker token is `{@speaker:<id>}`. A brace that is not that token, including `{@speaker}` and an unclosed `{@speaker:7`, is rejected.
+
+```json
+{
+  "head": "b0001",
+  "blocks": {
+    "b0001": {
+      "prev": null,
+      "next": "b0002",
+      "sentence_head": "s0001",
+      "created_at": "2026-12-09T14:30:00.000Z",
+      "updated_at": "2026-12-09T14:30:00.000Z"
+    },
+    "b0002": {
+      "prev": "b0001",
+      "next": null,
+      "sentence_head": "s0003",
+      "created_at": "2026-12-09T14:30:00.000Z",
+      "updated_at": "2026-12-09T14:30:00.000Z"
+    }
+  },
+  "sentences": {
+    "s0001": {
+      "block_id": "b0001",
+      "markdown": "{@speaker:7} agreed to cut the timeline.",
+      "prev": null,
+      "next": "s0002",
+      "citations": [
+        {"kind": "session_memory", "id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"}
+      ],
+      "created_at": "2026-12-09T14:30:00.000Z",
+      "updated_at": "2026-12-09T14:30:00.000Z"
+    },
+    "s0002": {
+      "block_id": "b0001",
+      "markdown": "The timeline is now shorter.",
+      "prev": "s0001",
+      "next": null,
+      "citations": [],
+      "created_at": "2026-12-09T14:30:00.000Z",
+      "updated_at": "2026-12-09T14:31:02.000Z"
+    },
+    "s0003": {
+      "block_id": "b0002",
+      "markdown": "The budget is unchanged.",
+      "prev": null,
+      "next": null,
+      "citations": [],
+      "created_at": "2026-12-09T14:30:00.000Z",
+      "updated_at": "2026-12-09T14:30:00.000Z"
+    }
+  }
+}
+```
+
+A sentence's markdown has no blank line. A sentence whose markdown starts with `#` is a heading. A block has at least one sentence when the draft is accepted. The walk from `head` visits every block once and returns to null. The walk from each `sentence_head` visits every sentence of that block once and returns to null. A sentence whose `block_id` does not match that block fails the check.
+
+### What the poller reads
+
+The poller reads the fingerprint and the ingest marks in PostgreSQL before it reads Qdrant. A current fingerprint or a quiet period that has not elapsed makes no Qdrant request and does not load topic documents. When the project is eligible, the delta is ready session memories for this project with `bus_msg_id` greater than the last done run's fingerprint and at or under the target. There is no one-memory-per-turn rule. A session contributes as many memories as it has. User memories are left out. Other projects are left out. Speakers are resolved only for memories in that range that do not already carry one. A failed or malformed Qdrant page fails the pass and leaves the fingerprint unchanged. A returned memory that cannot be parsed fails the pass the same way, so a bad record is not skipped while the fingerprint moves past it. The target fingerprint is the greatest project bus id that does not pass an unfinished message for this project. If that target is not greater than the last done fingerprint, the poller does not start.
+
+`DELIBERO_TOPIC_QUIET_SECONDS` defaults to `60`. The poller waits until no newer run for the project has finished for that many seconds. A non-positive or non-numeric value fails startup with `DELIBERO_TOPIC_QUIET_SECONDS must be a positive number`.
+
+`DELIBERO_TOPIC_INPUT_CHAR_BUDGET` defaults to `100000`. One call carries as many memories as fit, in `bus_msg_id` order. The rest is the next call. The server does not truncate. A memory larger than the budget is its own slice. A value that is not a positive whole number, including `1.5`, fails startup with `DELIBERO_TOPIC_INPUT_CHAR_BUDGET must be a positive number`. The size of a memory is `len(json.dumps(memory_payload, sort_keys=True))`.
+
+One router lease per project. One editor lease per topic, held for that topic's whole sequence. A second editor for the same topic waits. Editors for different topics run at most four at a time. Readers see the last committed document. The topic poll does not start when the process is already stopping.
+
+A later pair of writers on one report uses `document_version` on the topic: the commit updates the document only where the version is still the one the editor read. This slice uses the lease.
+
+### Router
+
+The router is one structured call. It has no tools. The server puts the catalog and the memories in the prompt. The catalog is topic id, subject, and origin. It is not the report. A memory may stay unassigned. In `strict`, the only legal entry is `route_to_existing` for a catalog id, and an empty catalog returns an empty routing list. `route_to_new` is allowed only in `loose` or `agent`. An empty catalog in those modes is how the first subject is opened.
+
+Each call receives the full catalog and one memory slice. The router prompt asks for one entry per topic or new subject, with all its memory ids grouped together. The server merges the slices. Each entry states `route` as `route_to_existing` or `route_to_new`. `route_to_existing` carries `topic_id` and `memory_ids` and no `subject`. `route_to_new` carries `subject` and `memory_ids` and no `topic_id`. A repeated `topic_id` or a repeated new `subject` in one slice fails the route. Across slices, memory ids for one topic or one new subject are the union. A `route_to_new` subject that matches a catalog subject exactly is stored as `route_to_existing` for that topic. When the catalog has no such subject, the oldest stored topic with that exact subject binds the same way, so a subject hidden from the current catalog does not insert a second row. A `topic_id` outside the catalog fails the route. `strict` rejects `route_to_new`. An empty or whitespace subject fails the route. A missing `route`, any other `route`, `route_to_existing` with a `subject`, or `route_to_new` with a `topic_id` fails the route. Every `memory_id` was in that slice's prompt. The same memory id may appear on more than one entry. A failed route writes nothing and leaves the fingerprint.
+
+```json
+{
+  "mode": "loose",
+  "target_fingerprint": 105,
+  "topics": [
+    {"topic_id": "t1", "subject": "plan", "origin": "user"}
+  ],
+  "memories": [
+    {
+      "memory_id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10",
+      "session_id": "s4",
+      "speaker_id": "7",
+      "bus_msg_id": 102,
+      "text": "The group agreed to cut the timeline."
+    }
+  ]
+}
+```
+
+The router returns assignments and nothing else. Omission means that topic gets no editor.
+
+```json
+{
+  "routing": [
+    {
+      "route": "route_to_existing",
+      "topic_id": "t1",
+      "memory_ids": ["8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"]
+    },
+    {
+      "route": "route_to_new",
+      "subject": "timeline",
+      "memory_ids": ["8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"]
+    }
+  ]
+}
+```
+
+An empty `routing` list is a finished pass. No editor runs. The run stores `target_fingerprint`. The server inserts an `origin=agent` topic with an empty document for each `route_to_new` entry that did not bind to a catalog subject, then starts the editors. One editor runs per entry.
+
+### Editor
+
+The editor does not see the router prompt. The server expands one routing entry into the only input that editor gets.
+
+```json
+{
+  "topic_id": "t1",
+  "subject": "plan",
+  "origin": "user",
+  "session_ids": ["s4"],
+  "report_markdown": "{#b0001}\n\n{#s0001} The timeline is still open.\n",
+  "citations": [{"id": "s0001", "citations": []}],
+  "memories": [
+    {
+      "memory_id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10",
+      "session_id": "s4",
+      "speaker_id": "7",
+      "bus_msg_id": 102,
+      "text": "The group agreed to cut the timeline."
+    }
+  ]
+}
+```
+
+A new topic arrives with empty markdown and an empty citation list. When the memories for this topic exceed the character budget, the server calls the editor once per slice, in `bus_msg_id` order. Each call reads the draft left by the previous call. The draft commits once, after the last call accepts. A rejected call discards that topic's draft.
+
+When the report markdown exceeds the budget, the packet carries the block ids and the heading sentences. `read_report` opens one block.
+
+The markdown the editor sees walks blocks, then sentences. Ids are prefixes. Links are absent. Citations are the sidecar, not the prose.
+
+```markdown
+{#b0001}
+
+{#s0001} {@speaker:7} agreed to cut the timeline.
+
+{#s0002} The timeline is now shorter.
+
+{#b0002}
+
+{#s0003} The budget is unchanged.
+```
+
+### Editor tools
+
+Each tool appends to the draft or returns an error. A tool does not commit. An invalid call leaves the draft unchanged and returns the error to the model. The server adds `at` to each stored operation. A tool argument named `at`, `prev`, `next`, `created_at`, or `updated_at` is rejected.
+
+`read_report` takes an optional `block_id`. With no id, and the draft within the budget, it returns the markdown and the citation sidecar of the whole draft. Over the budget it returns the block ids and the heading sentences. With a `block_id`, it returns that block's sentences and their citations.
+
+The editor executes tools in the order the model emits them. A single response can append several blocks. An edit that needs a new id waits for the tool result in the next step. After an error, the editor can inspect the draft with `read_report` and retry the failed edit.
+
+`add_block` takes only `markdown` and `memory_ids`. It appends a block with one sentence and returns `{"ok": true, "id": "b0002", "sentence_id": "s0004"}`, for example. The server records both ids and the current tail as `after` in the operation. An empty draft has a null tail. To place the new block elsewhere, the editor uses `move_block` with the returned block id.
+
+`remove_block` takes `id`. The block and its sentences leave the draft. The neighboring blocks are joined.
+
+`move_block` takes `id` and `after`. `after` null moves the block to the head. `after` is another block id. Moving a block after itself is rejected.
+
+`add_sentence` takes `block_id`, `after`, `markdown`, and `memory_ids`. The server assigns the sentence id and returns it as `{"ok": true, "id": "s0005"}`, for example. `after` null inserts at the head of that block. `after` is a sentence in that same block. The initial citations travel with the sentence. An empty list means the sentence has no support.
+
+`remove_sentence` takes `id`. The neighboring sentences in that block are joined. Removing the only sentence in a block is rejected. Remove the block instead.
+
+`update_sentence` takes `id` and `markdown`. The citations on that sentence stay. The id stays.
+
+Both insert tools store their initial citations immediately. The editor checks the citation sidecar from `read_report` before adding more support. Both citation tools take a sentence id such as `s0001` in `sentence_id`. The stored operation keeps that target in `id`.
+
+`add_citations` takes `sentence_id` and `memory_ids`. The server appends a `session_memory` citation for each id. A key the sentence already has, or the same key twice in the call, rejects the whole call. The tool prompts the editor to skip existing and repeated ids.
+
+`update_citations` takes `sentence_id` and `memory_ids`. The list replaces the sentence's citations. An empty list means the sentence now has no support.
+
+Empty markdown is rejected on `add_block`, `add_sentence`, and `update_sentence`.
+
+The model passes memory ids. The server stores each one as `{ "kind": "session_memory", "id": "<memory uuid>" }`. The model does not send the kind. A stored kind other than `session_memory` is rejected with `citation kind must be session_memory`. An id that is not one of this call's memories is rejected with `citation is not in this call`.
+
+The model ends the call with `accept` true or false. The server applies the draft and checks the two chains. It renders the draft with the speaker tokens still in place and commits only when `accept` is true and the checks pass. `accept` false discards the draft. No report row is inserted for that attempt.
+
+These are the operations the report row stores. The server fills `at`.
+
+```json
+{
+  "operations": [
+    {
+      "op": "add_block",
+      "after": "b0001",
+      "id": "b0002",
+      "sentence_id": "s0003",
+      "markdown": "The budget is unchanged.",
+      "citations": [],
+      "at": "2026-12-09T14:32:00.000Z"
+    },
+    {
+      "op": "move_block",
+      "id": "b0002",
+      "after": null,
+      "at": "2026-12-09T14:32:00.000Z"
+    },
+    {
+      "op": "remove_block",
+      "id": "b0002",
+      "at": "2026-12-09T14:32:00.000Z"
+    },
+    {
+      "op": "add_sentence",
+      "block_id": "b0001",
+      "after": "s0001",
+      "id": "s0004",
+      "markdown": "{@speaker:7} agreed to cut the timeline.",
+      "citations": [
+        {"kind": "session_memory", "id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"}
+      ],
+      "at": "2026-12-09T14:32:00.000Z"
+    },
+    {
+      "op": "update_sentence",
+      "id": "s0001",
+      "markdown": "The timeline is now shorter.",
+      "at": "2026-12-09T14:32:00.000Z"
+    },
+    {"op": "remove_sentence", "id": "s0002", "at": "2026-12-09T14:32:00.000Z"},
+    {
+      "op": "add_citations",
+      "id": "s0001",
+      "citations": [
+        {"kind": "session_memory", "id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"}
+      ],
+      "at": "2026-12-09T14:32:00.000Z"
+    },
+    {
+      "op": "update_citations",
+      "id": "s0001",
+      "citations": [
+        {"kind": "session_memory", "id": "8f1c0c2e-4b1a-5d77-9a01-6c2e0a1b9d10"}
+      ],
+      "at": "2026-12-09T14:32:00.000Z"
+    }
+  ]
+}
+```
+
+### Checker
+
+The checker sees the draft operations, the document they apply to, and the memories in this editor call. It does not call Qdrant and it does not call the model.
+
+- A block or sentence id already in the document is one of those ids. The server assigns each new block or sentence id from this call’s reservations. A new id is introduced by an earlier `add_block` or `add_sentence` in this set before another operation names it. Introducing that id again in the same set is rejected, including after a later operation removed it from the document.
+- `after` on a block is null or a block that exists at that step. `after` on a sentence is null or a sentence in the named block.
+- A citation memory id is in this call's memories, and its kind is `session_memory`. A user memory, a chunk id, a turn pair, a bus id, and any other kind are rejected.
+- A `{@speaker:…}` token names a `speaker_id` on one of this call's memories. `{@user:…}`, an empty token, a display name, and a malformed brace such as `{@speaker}` or an unclosed `{@speaker:7` are rejected. A sentence with no person and no token is valid.
+- Memories are this project only.
+- `update_sentence` does not carry citations. `add_sentence` and `add_block` include `citations`.
+- One bad operation, one broken chain, or `accept` false writes nothing for that topic.
+
+An editor that accepts an empty operation list still inserts a report row and leaves the document text unchanged, so the audit shows the editor considered the input.
+
+Opening a report returns the document and the comparison. `behind` is computed in the request. It is not a column. A topic id that is not a UUID is not found, and the topic table is not queried.
+
+```json
+{
+  "topic_id": "t1",
+  "fingerprint": 100,
+  "project_fingerprint": 105,
+  "behind": true
+}
+```
+
+`fingerprint` is the last done topic run for the project. It is the same value for every topic. Null means no done run.
+
+Logs carry `topic_id`, `project_id`, `topic_run_id`, and the bus ids. They omit the document, the memory text, and the prompt.
+
 ## What this slice does not decide
 
-Removal filters, topic documents, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. This document grows when those issues land. It does not copy their acceptance criteria.
+Removal filters, Ask, the vote, and citation hover are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. Revision `a91c0e7b4d25` creates the topic tables. Startup does not. This document does not copy the issue's acceptance criteria.
