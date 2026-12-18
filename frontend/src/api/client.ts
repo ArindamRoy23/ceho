@@ -39,6 +39,14 @@ export async function login(email: string, password: string): Promise<StoredCred
   return parseCredential(await postJson("/login", { email, password }));
 }
 
+export async function loginToDelibero(email: string, password: string): Promise<StoredCredential> {
+  const response = await postJson("/api/delibero/login", { email, password }, undefined, {
+    redirect: "error",
+    signal: AbortSignal.timeout(20000),
+  });
+  return parseCredential(response);
+}
+
 export async function createSession(
   token: string,
   input: { channelId: number; description: string },
@@ -76,7 +84,12 @@ export async function postOffer(token: string, sessionId: number, sdp: string): 
   return { sdp: payload.sdp, type: "answer" };
 }
 
-async function postJson(path: string, body: unknown, token?: string): Promise<unknown> {
+async function postJson(
+  path: string,
+  body: unknown,
+  token?: string,
+  options?: Pick<RequestInit, "redirect" | "signal">,
+): Promise<unknown> {
   const headers = new Headers({ accept: "application/json" });
   if (body !== undefined) {
     headers.set("content-type", "application/json");
@@ -85,6 +98,7 @@ async function postJson(path: string, body: unknown, token?: string): Promise<un
     headers.set("authorization", `Bearer ${token}`);
   }
   const response = await fetch(path, {
+    ...options,
     method: "POST",
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
