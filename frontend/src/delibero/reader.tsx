@@ -8,7 +8,6 @@ import {
   Clock3,
   FileText,
   Folder,
-  Layers,
   MousePointer2,
   Search,
 } from "lucide-react";
@@ -38,7 +37,13 @@ export function Reader({ service, demo = false }: { service: TopicService; demo?
     <main className="delibero">
       <header className="reader-bar">
         <div className="wordmark">
-          <Layers size={26} strokeWidth={2.5} />
+          <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M10 5.5h12a3 3 0 0 1 3 3v3a3 3 0 0 1-3 3h-4l-3 2.5v-2.5h-5a3 3 0 0 1-3-3v-3a3 3 0 0 1 3-3Z" />
+            <path d="M12 10h.01M16 10h.01M20 10h.01" />
+            <circle cx="8" cy="20" r="3" />
+            <circle cx="24" cy="20" r="3" />
+            <path d="M3 28a5 5 0 0 1 10 0M19 28a5 5 0 0 1 10 0" />
+          </svg>
           Delibero
         </div>
         <span className="reader-feature" aria-current="page">Topics</span>
