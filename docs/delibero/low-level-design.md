@@ -537,7 +537,7 @@ Logs carry `topic_id`, `project_id`, `topic_run_id`, and the bus ids. They omit 
 
 ## Topics reader
 
-The reader header identifies Topics as the current Delibero feature, alongside the Delibero product wordmark, whose outlined mark shows two people in overlapping speech bubbles.
+The reader header identifies Topics as the current Delibero feature, alongside the Delibero product wordmark, whose blue and dark d-shaped mark frames two facing profiles and conversation waves.
 
 [Frontend issue #108](https://github.com/ArindamRoy23/ceho/issues/108) adds two lazy routes in `frontend/`. The live reader at `/delibero` expects the [Delibero HTTP service in #107](https://github.com/ArindamRoy23/ceho/issues/107). The worker still has no HTTP listener. The independent `/delibero/demo` route supplies an in-memory implementation of the same reader interface and a synthetic clip. A service error never selects that implementation.
 
