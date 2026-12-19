@@ -37,7 +37,14 @@ export function Reader({ service, demo = false }: { service: TopicService; demo?
     <main className="delibero">
       <header className="reader-bar">
         <div className="wordmark">
-          <img src="/delibero/mark.svg" alt="" width="37" height="44" />
+          <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12.7 4.4c-6 0-10.2 3.8-10.2 9.2 0 3.1 1.4 5.5 3.9 7.1l-.8 3.5 4.5-2.1c1 .2 2 .3 3.1.3 5.9 0 9.9-3.7 9.9-9S18.8 4.4 12.7 4.4Z" />
+            <circle cx="12.8" cy="11.3" r="2.5" />
+            <path d="M8.5 18.3c.6-2 2.1-3.1 4.3-3.1 2.1 0 3.6 1.1 4.2 3.1" />
+            <path d="M27.2 15c6 0 10.3 3.8 10.3 9.2 0 3-1.4 5.5-4 7l.9 3.6-4.5-2.1c-1 .2-2 .3-3.1.3-5.9 0-10-3.7-10-9.1S21.2 15 27.2 15Z" fill="white" />
+            <circle cx="27.2" cy="21.9" r="2.5" />
+            <path d="M22.9 28.9c.6-2 2.1-3.1 4.3-3.1s3.7 1.1 4.3 3.1" />
+          </svg>
           Delibero
         </div>
         <span className="reader-feature" aria-current="page">Topics</span>

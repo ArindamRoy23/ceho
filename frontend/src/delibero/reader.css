@@ -29,7 +29,7 @@
   gap: 18px;
 }
 .wordmark { font-size: 23px; letter-spacing: -1px; font-weight: 730; }
-.wordmark img { flex-shrink: 0; }
+.wordmark svg { color: var(--blue); }
 .reader-bar a { margin-left: auto; font-size: 14px; color: var(--muted-ink); }
 .reader-bar a:hover { color: var(--blue); }
 .reader-feature { color: var(--blue); background: var(--blue-tint); border-radius: 6px; padding: 5px 10px; font-size: 13px; font-weight: 650; }
