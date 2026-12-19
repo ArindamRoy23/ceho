@@ -695,3 +695,10 @@ later hot-path modules is under [Target package structure](#target-package-struc
 - Numeric resource limits and SLOs, based on load tests.
 - The ownership-lease implementation for multi-instance hot servers.
 
+
+
+## Local development server launcher
+
+The devcontainer includes tmux. From the checkout root, `.devcontainer/dev-servers start` starts `ceho-hot`, `delibero-api`, and the frontend in the `hot`, `delibero`, and `frontend` windows of the `ceho-dev` tmux session. `restart` replaces only that session; `stop`, `status`, and `attach` manage or inspect it. Starting an existing session leaves it alone. Each window keeps its shell open after the server exits, so startup errors remain visible. Attach with `.devcontainer/dev-servers attach`, switch windows with Ctrl-b then n, and detach with Ctrl-b then d.
+
+Before starting, create `.env` from `.env.example`, configure the database and media settings, start Postgres, Qdrant, and MinIO, apply both Alembic histories, run `uv sync`, and install the frontend dependencies with `npm install`. Node 24 is supported; if npm is not on PATH the launcher tries the devcontainer's nvm installation. The Delibero URL defaults to `http://127.0.0.1:8000` when `DELIBERO_CEHO_URL` is unset. The launcher does not stop existing servers outside its session: release occupied ports before starting or restarting. A devcontainer built before tmux was added needs tmux installed or the container rebuilt.

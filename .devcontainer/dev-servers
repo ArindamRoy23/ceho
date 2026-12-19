@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Manage the local application processes without touching unrelated servers.
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+session=ceho-dev
+
+usage() {
+    echo "usage: .devcontainer/dev-servers {start|restart|stop|status|attach}" >&2
+}
+
+require_tmux() {
+    if ! command -v tmux >/dev/null 2>&1; then
+        echo "tmux is required; install it or rebuild the devcontainer" >&2
+        exit 1
+    fi
+}
+
+check_prerequisites() {
+    if ! command -v uv >/dev/null 2>&1; then
+        echo "uv is required; install it before starting the servers" >&2
+        exit 1
+    fi
+    if [[ ! -f "$root/.env" ]]; then
+        echo "missing .env; copy .env.example and configure it first" >&2
+        exit 1
+    fi
+    if ! command -v npm >/dev/null 2>&1; then
+        if [[ -s /usr/local/share/nvm/nvm.sh ]]; then
+            export NVM_DIR=/usr/local/share/nvm
+            # shellcheck source=/dev/null
+            . "$NVM_DIR/nvm.sh"
+            nvm use 24 >/dev/null 2>&1 || true
+        fi
+        if ! command -v npm >/dev/null 2>&1; then
+            echo "npm is required; install Node 24 using nvm first" >&2
+            exit 1
+        fi
+    fi
+}
+
+running() {
+    tmux has-session -t "=$session" 2>/dev/null
+}
+
+start() {
+    if running; then
+        echo "Session $session is already running; use attach or restart."
+        return
+    fi
+    check_prerequisites
+    tmux new-session -d -s "$session" -n hot -c "$root"
+    tmux send-keys -t "$session:hot" 'uv run ceho-hot' C-m
+    tmux new-window -t "$session" -n delibero -c "$root"
+    tmux send-keys -t "$session:delibero" 'DELIBERO_CEHO_URL=${DELIBERO_CEHO_URL:-http://127.0.0.1:8000} uv run delibero-api' C-m
+    tmux new-window -t "$session" -n frontend -c "$root/frontend"
+    tmux send-keys -t "$session:frontend" 'if ! command -v npm >/dev/null 2>&1 && [ -s /usr/local/share/nvm/nvm.sh ]; then export NVM_DIR=/usr/local/share/nvm; . "$NVM_DIR/nvm.sh"; nvm use 24; fi; npm run dev' C-m
+    echo "Started $session. Attach with .devcontainer/dev-servers attach"
+    echo "If a port is already in use, stop its existing server and restart this session."
+}
+
+stop() {
+    if running; then
+        tmux kill-session -t "=$session"
+        echo "Stopped $session."
+    else
+        echo "Session $session is not running."
+    fi
+}
+
+command=${1:-start}
+if [[ $# -gt 1 ]]; then
+    usage
+    exit 2
+fi
+case "$command" in
+    start|restart|stop|status|attach) ;;
+    *) usage; exit 2 ;;
+esac
+require_tmux
+case "$command" in
+    start) start ;;
+    restart) check_prerequisites; stop; start ;;
+    stop) stop ;;
+    status)
+        if running; then
+            echo "Session $session is running."
+        else
+            echo "Session $session is not running."
+            exit 1
+        fi
+        ;;
+    attach)
+        if ! running; then
+            echo "Session $session is not running; start it first." >&2
+            exit 1
+        fi
+        exec tmux attach-session -t "=$session"
+        ;;
+esac
