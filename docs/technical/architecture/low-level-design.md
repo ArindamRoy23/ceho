@@ -194,6 +194,8 @@ The process must be reachable at its HTTPS origin from the browser that loaded t
 
 ### Browser client
 
+The hot frontend uses DM Sans, Delibero’s blue accent and warm neutral palette, and responsive cards for sign-in, session entry, and microphone status. Delibero’s reader retains its own scoped layout.
+
 The login and one-microphone page lives in `frontend/`. That directory is an npm package, `ceho-frontend`, and is not a uv workspace member. Vite builds it to static files. The page calls the hot server with relative URLs, so it uses the origin that served it.
 
 `/login`, `/`, and `/sessions/:sessionId` are client routes. `/` creates a session (`channel_id`, optional description) or opens an existing session by id. `/sessions/:sessionId` joins, captures one microphone, and posts one `sendonly` audio offer. Empty TURN fields are left out of the peer configuration. A refresh joins again. The control credential is kept in `sessionStorage` and is sent only on create, join, and end. The signaling credential and the TURN username and password stay in the call module for that page. Closing the page or stopping the track closes the peer and does not call end.

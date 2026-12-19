@@ -54,62 +54,70 @@ export function HomePage() {
   }
 
   return (
-    <div className="grid gap-6">
-      <h1 className="text-lg font-semibold">Sessions</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>Create a session</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="grid gap-4" onSubmit={onCreate}>
-            <FormField
-              id="channel-id"
-              label="Channel"
-              inputMode="numeric"
-              value={channelId}
-              onChange={(event) => {
-                setChannelId(event.target.value);
-              }}
-              required
-            />
-            <FormField
-              id="description"
-              label="Description"
-              value={description}
-              onChange={(event) => {
-                setDescription(event.target.value);
-              }}
-            />
-            {createError ? <p role="alert">{createError}</p> : null}
-            <Button type="submit" disabled={busy}>
-              Create session
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Join a session</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="grid gap-4" onSubmit={onJoin}>
-            <FormField
-              id="session-id"
-              label="Session"
-              inputMode="numeric"
-              value={sessionId}
-              onChange={(event) => {
-                setSessionId(event.target.value);
-              }}
-              required
-            />
-            {joinError ? <p role="alert">{joinError}</p> : null}
-            <Button type="submit" variant="secondary" disabled={busy}>
-              Join session
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+    <div className="grid gap-8">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-[0.13em] text-primary">CEHO · Live conversations</p>
+        <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">Sessions</h1>
+        <p className="mt-3 max-w-xl text-muted-foreground">Start a conversation or join an existing session with its ID.</p>
+      </div>
+      <div className="grid items-start gap-5 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Create a session</CardTitle>
+            <p className="mt-2 text-sm text-muted-foreground">Start a new conversation in a channel.</p>
+          </CardHeader>
+          <CardContent>
+            <form className="grid gap-4" onSubmit={onCreate}>
+              <FormField
+                id="channel-id"
+                label="Channel"
+                inputMode="numeric"
+                value={channelId}
+                onChange={(event) => {
+                  setChannelId(event.target.value);
+                }}
+                required
+              />
+              <FormField
+                id="description"
+                label="Description"
+                value={description}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                }}
+              />
+              {createError ? <p role="alert">{createError}</p> : null}
+              <Button type="submit" disabled={busy}>
+                Create session
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Join a session</CardTitle>
+            <p className="mt-2 text-sm text-muted-foreground">Enter the ID of an existing session.</p>
+          </CardHeader>
+          <CardContent>
+            <form className="grid gap-4" onSubmit={onJoin}>
+              <FormField
+                id="session-id"
+                label="Session"
+                inputMode="numeric"
+                value={sessionId}
+                onChange={(event) => {
+                  setSessionId(event.target.value);
+                }}
+                required
+              />
+              {joinError ? <p role="alert">{joinError}</p> : null}
+              <Button type="submit" variant="secondary" disabled={busy}>
+                Join session
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

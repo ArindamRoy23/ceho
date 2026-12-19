@@ -1,3 +1,4 @@
+import { Layers } from "lucide-react";
 import { Link, Navigate, Outlet, useNavigate } from "react-router";
 import { useCredential } from "@/auth/credential-context.tsx";
 import { Button } from "@/components/ui/button.tsx";
@@ -21,13 +22,14 @@ function AppShell() {
 
   return (
     <div className="min-h-svh">
-      <header className="border-b border-border">
-        <div className="mx-auto flex max-w-3xl items-center justify-between px-6 py-4">
-          <Link to="/" className="font-semibold">
+      <header className="border-b border-border bg-white">
+        <div className="mx-auto flex min-h-[68px] max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-8">
+          <Link to="/" className="flex items-center gap-2 text-[23px] font-bold tracking-tight">
+            <Layers size={26} strokeWidth={2.5} className="text-primary" aria-hidden="true" />
             CEHO
           </Link>
-          <div className="flex items-center gap-4 text-sm text-muted-foreground">
-            <Link to="/delibero" className="text-foreground hover:underline">
+          <div className="flex items-center gap-2 text-sm sm:gap-4 text-muted-foreground">
+            <Link to="/delibero" className="text-muted-foreground hover:text-primary">
               Delibero topics
             </Link>
             <span className="hidden sm:inline">User {credential?.user_id}</span>
@@ -37,7 +39,7 @@ function AppShell() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-md p-6">
+      <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-16">
         <Outlet />
       </main>
     </div>
