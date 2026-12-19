@@ -132,6 +132,11 @@ class Topic(Base):
         nullable=False,
         server_default=text("now()"),
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=text("now()"),
+    )
 
 
 class Report(Base):

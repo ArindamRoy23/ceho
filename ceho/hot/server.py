@@ -27,6 +27,7 @@ from ceho.hot.auth import (
     read_control_credential,
 )
 from ceho.hot.config import ConfigurationError, HotServerSettings, turn_credential_pair
+from ceho.hot.internal_api import register_internal_routes
 from ceho.hot.media import (
     DatabaseMediaCatalog,
     DirectSourceRecording,
@@ -164,6 +165,7 @@ def create_app(
     app.state.recorder_factory = None
     app.state.transcript_commit = None
     app.state.microphone_processors = None
+    register_internal_routes(app)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
