@@ -37,11 +37,13 @@ export function Reader({ service, demo = false }: { service: TopicService; demo?
     <main className="delibero">
       <header className="reader-bar">
         <div className="wordmark">
-          <svg width="34" height="34" viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M11.2 26.4c-3.5-.5-5.4-3.3-5.2-7 .1-3.7 2.4-6.6 5.6-6.5 3.1.1 4.4 2.6 4.2 5.3l1.8 2.1-2.1 1.1c.1 2.3-1.2 4.4-3.3 4.8" />
-            <path d="M28.8 26.4c3.5-.5 5.4-3.3 5.2-7-.1-3.7-2.4-6.6-5.6-6.5-3.1.1-4.4 2.6-4.2 5.3l-1.8 2.1 2.1 1.1c-.1 2.3 1.2 4.4 3.3 4.8" />
-            <path d="M2.8 34.2c1.2-4.3 4.3-6.6 8.9-6.6 3.1 0 5.5 1 7.2 3.2M37.2 34.2c-1.2-4.3-4.3-6.6-8.9-6.6-3.1 0-5.5 1-7.2 3.2" />
-            <path d="M14.1 8.8c1.4-1.5 3.4-2.2 5.7-2.1 2.5.1 4.5 1 5.8 2.7M18.2 3.7c1.3-.4 2.7-.3 4 .1" />
+          <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12.7 4.4c-6 0-10.2 3.8-10.2 9.2 0 3.1 1.4 5.5 3.9 7.1l-.8 3.5 4.5-2.1c1 .2 2 .3 3.1.3 5.9 0 9.9-3.7 9.9-9S18.8 4.4 12.7 4.4Z" />
+            <circle cx="12.8" cy="11.3" r="2.5" />
+            <path d="M8.5 18.3c.6-2 2.1-3.1 4.3-3.1 2.1 0 3.6 1.1 4.2 3.1" />
+            <path d="M27.2 15c6 0 10.3 3.8 10.3 9.2 0 3-1.4 5.5-4 7l.9 3.6-4.5-2.1c-1 .2-2 .3-3.1.3-5.9 0-10-3.7-10-9.1S21.2 15 27.2 15Z" fill="white" />
+            <circle cx="27.2" cy="21.9" r="2.5" />
+            <path d="M22.9 28.9c.6-2 2.1-3.1 4.3-3.1s3.7 1.1 4.3 3.1" />
           </svg>
           Delibero
         </div>
