@@ -194,7 +194,7 @@ The process must be reachable at its HTTPS origin from the browser that loaded t
 
 ### Browser client
 
-The hot frontend uses DM Sans, Delibero’s blue accent and warm neutral palette, and responsive cards for sign-in, session entry, and microphone status. Delibero’s reader retains its own scoped layout.
+The hot frontend uses DM Sans, Delibero’s blue accent and warm neutral palette, and responsive cards for sign-in, session entry, and microphone status. The header links to Delibero as a separate product and provides a circular account disclosure with the current user and logout. Session cards stretch to equal height with their actions aligned on wider screens. See the Delibero low-level design for its reader.
 
 The login and one-microphone page lives in `frontend/`. That directory is an npm package, `ceho-frontend`, and is not a uv workspace member. Vite builds it to static files. The page calls the hot server with relative URLs, so it uses the origin that served it.
 

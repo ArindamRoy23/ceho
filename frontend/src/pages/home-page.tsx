@@ -57,17 +57,17 @@ export function HomePage() {
     <div className="grid gap-8">
       <div>
         <p className="text-xs font-bold uppercase tracking-[0.13em] text-primary">CEHO · Live conversations</p>
-        <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">Sessions</h1>
-        <p className="mt-3 max-w-xl text-muted-foreground">Start a conversation or join an existing session with its ID.</p>
+        <h1 className="mt-3 text-4xl font-semibold tracking-tight sm:text-5xl">Start or join a conversation</h1>
+        <p className="mt-3 max-w-xl text-muted-foreground">Create a new session or join one already in progress.</p>
       </div>
-      <div className="grid items-start gap-5 md:grid-cols-2">
-        <Card>
+      <div className="grid gap-5 md:grid-cols-2">
+        <Card className="flex flex-col">
           <CardHeader>
             <CardTitle>Create a session</CardTitle>
             <p className="mt-2 text-sm text-muted-foreground">Start a new conversation in a channel.</p>
           </CardHeader>
-          <CardContent>
-            <form className="grid gap-4" onSubmit={onCreate}>
+          <CardContent className="flex flex-1 flex-col">
+            <form className="flex flex-1 flex-col gap-4" onSubmit={onCreate}>
               <FormField
                 id="channel-id"
                 label="Channel"
@@ -87,19 +87,19 @@ export function HomePage() {
                 }}
               />
               {createError ? <p role="alert">{createError}</p> : null}
-              <Button type="submit" disabled={busy}>
+              <Button className="mt-auto" type="submit" disabled={busy}>
                 Create session
               </Button>
             </form>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="flex flex-col">
           <CardHeader>
             <CardTitle>Join a session</CardTitle>
             <p className="mt-2 text-sm text-muted-foreground">Enter the ID of an existing session.</p>
           </CardHeader>
-          <CardContent>
-            <form className="grid gap-4" onSubmit={onJoin}>
+          <CardContent className="flex flex-1 flex-col">
+            <form className="flex flex-1 flex-col gap-4" onSubmit={onJoin}>
               <FormField
                 id="session-id"
                 label="Session"
@@ -111,7 +111,7 @@ export function HomePage() {
                 required
               />
               {joinError ? <p role="alert">{joinError}</p> : null}
-              <Button type="submit" variant="secondary" disabled={busy}>
+              <Button className="mt-auto" type="submit" variant="secondary" disabled={busy}>
                 Join session
               </Button>
             </form>

@@ -41,6 +41,7 @@ export function Reader({ service, demo = false }: { service: TopicService; demo?
           <Layers size={26} strokeWidth={2.5} />
           Delibero
         </div>
+        <span className="reader-feature" aria-current="page">Topics</span>
         {demo && <span className="sample">Sample data</span>}
         <Link to="/">
           <ArrowLeft size={16} />
