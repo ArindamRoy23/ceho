@@ -1047,6 +1047,7 @@ source = { editable = "delibero" }
 dependencies = [
     { name = "alembic" },
     { name = "asyncpg" },
+    { name = "fastapi" },
     { name = "litellm" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic-ai-harness" },
@@ -1054,12 +1055,14 @@ dependencies = [
     { name = "pydantic-ai-slim" },
     { name = "python-dotenv" },
     { name = "sqlalchemy" },
+    { name = "uvicorn", extra = ["standard"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.20.1" },
     { name = "asyncpg", specifier = ">=0.32.0" },
+    { name = "fastapi", specifier = ">=0.115" },
     { name = "litellm", specifier = ">=1.112.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6" },
     { name = "pydantic-ai-harness", specifier = "==0.82.0" },
@@ -1067,6 +1070,7 @@ requires-dist = [
     { name = "pydantic-ai-slim", specifier = "==2.82.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "sqlalchemy", specifier = ">=2.0.55" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.34" },
 ]
 
 [[package]]

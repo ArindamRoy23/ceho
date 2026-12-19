@@ -276,6 +276,15 @@ class S3ObjectStorage:
             )
         )
 
+    def read_object(self, storage_uri: str) -> bytes:
+        """Return the stored PCM for a server-owned object URI."""
+        key = _object_key_from_uri(storage_uri, bucket=self._bucket, prefix=self._prefix)
+        response = self._client.get_object(Bucket=self._bucket, Key=key)
+        body = response["Body"].read()
+        if not isinstance(body, bytes):
+            raise RecordingError("media object is unreadable")
+        return body
+
     def _object_key(self, key: str) -> str:
         if self._prefix:
             return f"{self._prefix}/{key}"
@@ -308,6 +317,21 @@ def s3_object_storage(
         config=Config(s3={"addressing_style": "path" if settings.s3_use_path_style else "virtual"}),
     )
     return S3ObjectStorage(client, bucket=parsed.netloc, prefix=parsed.path)
+
+
+def _object_key_from_uri(storage_uri: str, *, bucket: str, prefix: str) -> str:
+    parsed = urlparse(storage_uri)
+    if parsed.scheme != "s3" or parsed.netloc != bucket:
+        raise RecordingError("media object URI is invalid")
+    key = parsed.path.lstrip("/")
+    cleaned = prefix.strip("/")
+    if cleaned:
+        expected = cleaned + "/"
+        if not key.startswith(expected):
+            raise RecordingError("media object URI is invalid")
+    if not key:
+        raise RecordingError("media object URI is invalid")
+    return key
 
 
 def _require_source_id(source_id: str) -> None:
