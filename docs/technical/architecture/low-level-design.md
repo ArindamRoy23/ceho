@@ -626,7 +626,16 @@ environment. Variables already set in the process stay in place.
 The process listens on `CEHO_HOST` and `CEHO_PORT` (default `127.0.0.1:8000`)
 and exposes `GET /health`, `POST /login`, `POST /sessions`,
 `POST /sessions/{session_id}/join`, `POST /sessions/{session_id}/end`, and
-`POST /sessions/{session_id}/offer`.
+`POST /sessions/{session_id}/offer`. Delibero's Topics service calls
+`GET /internal/presentation`, `GET /internal/projects`,
+`GET /internal/projects/{project_id}/speakers`, and
+`GET /internal/sessions/{session_id}/media/{media_object_id}` with the
+same control credential. Those reusable routes live in `ceho.hot.internal_api` and verify that the credential account still exists on each request. A signed-in
+user is a member of every channel in their tenant and of every generic-tenant
+channel, because hot has no membership table yet. `project_id` is that
+`channel_id` as text. Speaker names include only a session speaker linked to a
+user with a display name. The clip route reads the complete PCM object, cuts
+`[start_ms, end_ms)`, and returns `audio/wav`.
 `main` calls `ceho.logging.configure` before reading
 settings. `CEHO_LOG_LEVEL` (default `INFO`) selects which log calls are emitted.
 Startup validates `DATABASE_URL`,

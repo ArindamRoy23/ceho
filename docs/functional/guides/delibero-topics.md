@@ -2,7 +2,7 @@
 
 Choose **Explore sample Delibero topics** on the sign-in screen to try the reader without an account. The sample project is fictional. Open **Park access and circulation** and hover over the first sentence to try a synthetic audio clip.
 
-Live projects require the Delibero API, which is still in development. The **Delibero topics** link on the Sessions page opens the live reader. If the service is unavailable, the reader shows a retry option. It keeps sample data separate.
+Live projects use the Delibero Topics service. The **Delibero topics** link on the Sessions page opens the live reader. If the service is unavailable, the reader shows a retry option. It keeps sample data separate.
 
 ## Find a topic
 

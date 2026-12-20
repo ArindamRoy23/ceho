@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, topic reports, and the browser reader. The browser API is pending. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
+**Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, topic reports, the browser reader, and the Topics HTTP service. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
 Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
 
@@ -235,6 +235,7 @@ Four tables, all in `delibero_topic`. `project_id` references `delibero.project`
 | `origin` | `user` or `agent` |
 | `document` | jsonb |
 | `created_at` | timestamptz |
+| `updated_at` | timestamptz, bumped when a report commit updates the row |
 
 `report` is one committed edit of one topic. Rows are inserted, never updated. `operations` is the list the editor accepted. `snapshot` is null, except every 20th report row for that topic stores a copy of `document`. Replay from the operations, using that snapshot when it is present, rebuilds the document.
 
@@ -539,7 +540,21 @@ Logs carry `topic_id`, `project_id`, `topic_run_id`, and the bus ids. They omit 
 
 The reader header identifies Topics as the current Delibero feature, alongside the Delibero product wordmark, whose outlined mark shows two people in overlapping speech bubbles.
 
-[Frontend issue #108](https://github.com/ArindamRoy23/ceho/issues/108) adds two lazy routes in `frontend/`. The live reader at `/delibero` expects the [Delibero HTTP service in #107](https://github.com/ArindamRoy23/ceho/issues/107). The worker still has no HTTP listener. The independent `/delibero/demo` route supplies an in-memory implementation of the same reader interface and a synthetic clip. A service error never selects that implementation.
+[Frontend issue #108](https://github.com/ArindamRoy23/ceho/issues/108) adds two lazy routes in `frontend/`. The live reader at `/delibero` talks to the [Delibero HTTP service in #107](https://github.com/ArindamRoy23/ceho/issues/107). The ingest worker still has no HTTP listener. The independent `/delibero/demo` route supplies an in-memory implementation of the same reader interface and a synthetic clip. A service error never selects that implementation.
+
+### Topics HTTP service
+
+The console script is `delibero-api` (`delibero.api.main:main`). It configures logging, reads `DELIBERO_DATABASE_URL`, `DELIBERO_QDRANT_URL`, `DELIBERO_TENANT_ID`, and `DELIBERO_CEHO_URL`, checks the database, and listens on `DELIBERO_API_HOST` and `DELIBERO_API_PORT` (default `127.0.0.1:8001`). A missing `DELIBERO_CEHO_URL` fails startup with `DELIBERO_CEHO_URL must be configured`. Any other shape fails with `DELIBERO_CEHO_URL must be an absolute http URL`. The process does not import `ceho` and does not query `ceho_core`. Startup does not create tables.
+
+`POST /api/delibero/login` forwards `{email, password}` to CEHO `POST /login` and returns that response. A rejected login is HTTP 401 `login rejected`. The password is not logged.
+
+Every GET under `/api/delibero` requires `Authorization: Bearer` with the CEHO control credential. Delibero asks CEHO `GET /internal/presentation` for the current tenant, user, and `project_memberships`. The access gate in `delibero.access` then runs before any topic or citation read. A missing project, a non-member, and an unknown topic share HTTP 404 `{"detail": "not found"}`. An expired or missing credential is 401. Membership is read again on every request.
+
+`GET /api/delibero/projects` returns CEHO project names for memberships that also exist in `delibero.project` for the presented tenant. `GET .../topics` lists that project's topics by `updated_at` descending. Revision `d4f2a8c91e70` adds `updated_at` on `delibero_topic.topic` and a trigger that stamps it when a report commit updates the row. `GET .../topics/{topic}` returns the existing `open_report` payload plus `speaker_names` from CEHO.
+
+Citation lookup lives in `delibero.api.citations`. A sentence's `session_memory` ids are resolved in document order. The memory point must match tenant, project, `kind=session`, and `ready=true`. Each turn pair on its chunk is resolved by a `chunks` filter on tenant, project, `ready=true`, `session_id`, and `turn_id`. Two ready points for one pair return empty support and a WARNING. A missing chunk withholds the memory text. Unresolved ids stay in the list with `memory` null and `turns` empty. Quotes are never rebuilt from CEHO.
+
+`GET .../audio` re-resolves that support, takes the media pointer from the ready chunk, and asks CEHO for the WAV clip. Delibero proxies the bytes. For citation responses, Delibero checks the clip with CEHO before setting `audio_available`; a missing recording or unavailable media service leaves the text readable with that field false. A missing recording is 404 for audio only. Every Topics response, including login, sets `Cache-Control: private, no-store`.
 
 ### Browser boundary
 
@@ -563,4 +578,4 @@ Hover, focus or tap opens one sentence at a time. The reader matches returned me
 
 ## What this slice does not decide
 
-Removal filters, Ask, the vote, and server-side citation resolution are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. Revision `a91c0e7b4d25` creates the topic tables. Startup does not. This document does not copy the issue's acceptance criteria.
+Removal filters, Ask, and the vote are specified in the high-level design and are not implemented here. Replacing a point when a revision uses a new event id belongs to the removal issue. Revision `a91c0e7b4d25` creates the topic tables. Startup does not. This document does not copy the issue's acceptance criteria.
