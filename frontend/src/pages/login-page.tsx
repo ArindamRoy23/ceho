@@ -1,3 +1,4 @@
+import { Layers } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { login } from "@/api/client.ts";
@@ -34,10 +35,16 @@ export function SignInForm({ authenticate }: { authenticate: typeof login }) {
   }
 
   return (
-    <main className="mx-auto flex min-h-svh max-w-md flex-col justify-center p-6">
+    <main className="mx-auto flex min-h-svh max-w-md flex-col justify-center px-5 py-12">
+      <div className="mb-8 flex items-center gap-2 text-[23px] font-bold tracking-tight">
+        <Layers size={26} strokeWidth={2.5} className="text-primary" aria-hidden="true" />
+        CEHO
+      </div>
       <Card>
         <CardHeader>
-          <h1 className="text-lg font-semibold leading-none">Sign in</h1>
+          <p className="text-xs font-bold uppercase tracking-[0.13em] text-primary">Welcome</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight">Sign in</h1>
+          <p className="mt-2 text-sm text-muted-foreground">Sign in to join your conversations.</p>
         </CardHeader>
         <CardContent>
           <form className="grid gap-4" onSubmit={onSubmit}>
@@ -70,7 +77,7 @@ export function SignInForm({ authenticate }: { authenticate: typeof login }) {
           </form>
         </CardContent>
       </Card>
-      <Link className="mt-5 text-center text-sm underline underline-offset-4" to="/delibero/demo">
+      <Link className="mt-6 text-center text-sm font-medium text-primary hover:underline underline-offset-4" to="/delibero/demo">
         Explore sample Delibero topics
       </Link>
     </main>
