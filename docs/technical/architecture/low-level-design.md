@@ -78,33 +78,40 @@ A **turn** is the pipeline's bounded piece of speech. In this version, only a no
 
 ## Architecture
 
-```text
-authenticated control request
-        |
-        v
-session + short-lived signaling credential
-        |
-        v
-WebRTC signaling and media connection
-        |
-        v
-transport peer -> audio source -> Pipecat pipeline run
-                                  |              |
-                                  |              +-> bounded recording writer
-                                  v
-                       final transcript transaction
-                                  |
-                                  +-> transcript row
-                                  +-> transactional outbox row
-                                             |
-                                             v
-                                      asynchronous publisher
-                                             |
-                                             v
-                                          cold consumers
+The browser uses HTTP to manage a session. A short-lived signaling credential
+authorizes the WebRTC connection. CEHO records the microphone even when
+speech recognition is disabled.
+
+```mermaid
+flowchart TD
+    accTitle: CEHO live session and event publication
+    accDescr: CEHO records microphone audio in S3. Session changes and final transcripts commit with their outbox events in PostgreSQL before publication to pgmq.
+
+    browser(["Browser"])
+    browser -->|HTTP| control["Login, session control<br/>and signaling"]
+    browser -->|WebRTC| mic["Microphone input<br/>16 kHz mono PCM"]
+    control -->|Signaling credential| mic
+
+    mic --> writer["Recording writer"]
+    mic --> stt["Pipecat and Deepgram<br/>Optional transcription"]
+    writer -->|Audio| media[("S3 recordings")]
+    writer -->|Media metadata| db[("CEHO PostgreSQL<br/>Session data and outbox")]
+    stt -->|Text and speaker label| finalize["Finalize transcript"]
+    finalize -->|Transcript and event| db
+    control -->|Session and event| db
+
+    db -->|Pending events| publisher["Outbox publisher"]
+    publisher -->|At least once| bus[["pgmq"]]:::bus
+    bus --> consumer(["Delibero and other consumers"])
+
+    classDef bus fill:#d5f5ec,stroke:#167768,color:#104138
 ```
 
-The hot server owns session lifecycle and final-transcript transactions. It does not wait for memory creation, analytics, indexing, or other cold consumers before continuing media processing.
+CEHO links each final transcript to its recording using a media ID and time
+offsets. When CEHO creates or ends a session or saves a transcript, it writes
+the change and its outbox event in one transaction. The publisher retries
+pending events independently of live audio. [Delibero](../../delibero/low-level-design.md#architecture)
+deduplicates deliveries by `event_id`.
 
 ## Target package structure
 
