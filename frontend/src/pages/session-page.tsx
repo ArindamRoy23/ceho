@@ -16,17 +16,20 @@ export function SessionPage() {
   }
 
   return (
-    <Card>
+    <Card className="mx-auto max-w-2xl">
       <CardHeader>
-        <h1 className="text-lg font-semibold leading-none">Session {sessionId}</h1>
+        <p className="text-xs font-bold uppercase tracking-[0.13em] text-primary">Live conversation</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">Session {sessionId}</h1>
       </CardHeader>
       <CardContent>
-        <p>
-          Peer <span role="status">{call.status}</span>
+        <p className="text-sm text-muted-foreground">
+          Peer <span role="status" className="ml-2 inline-block rounded-md bg-secondary px-2 py-1 font-medium text-secondary-foreground">
+            {call.status}
+          </span>
         </p>
         {call.error ? <p role="alert">{call.error}</p> : null}
         {call.status === "closed" ? <p>The session stays active.</p> : null}
-        <Button type="button" variant="secondary" onClick={call.stop} disabled={call.status === "closed"}>
+        <Button className="w-fit" type="button" variant="secondary" onClick={call.stop} disabled={call.status === "closed"}>
           Stop microphone
         </Button>
       </CardContent>

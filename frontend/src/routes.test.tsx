@@ -77,7 +77,7 @@ test("signing in stores the control credential and not the password", async () =
   await user.type(screen.getByLabelText("Password"), "secret-password");
   await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-  expect(await screen.findByRole("heading", { name: "Sessions" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Start or join a conversation" })).toBeInTheDocument();
   expect(login).toHaveBeenCalledWith("ada@example.com", "secret-password");
   expect(sessionStorage.getItem(CONTROL_CREDENTIAL_KEY)).toContain("control-token");
   expect(sessionStorage.getItem(CONTROL_CREDENTIAL_KEY)).not.toContain("secret-password");
@@ -100,7 +100,7 @@ test("a logged-in visit to sign-in opens the session page", () => {
 
   renderAt("/login");
 
-  expect(screen.getByRole("heading", { name: "Sessions" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Start or join a conversation" })).toBeInTheDocument();
 });
 
 test("creating a session opens it and does not end it or store the join secrets", async () => {
@@ -163,8 +163,32 @@ test("logging out drops the control credential", async () => {
   const user = userEvent.setup();
   renderAt("/");
 
+  await user.click(screen.getByRole("button", { name: "Account menu" }));
+  expect(screen.getByText("User 7")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Log out" }));
 
   expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
   expect(sessionStorage.getItem(CONTROL_CREDENTIAL_KEY)).toBeNull();
+});
+
+
+test("the account menu closes on Escape and returns focus to its trigger", async () => {
+  writeCredential(stored);
+  const user = userEvent.setup();
+  renderAt("/");
+
+  const trigger = screen.getByRole("button", { name: "Account menu" });
+  await user.click(trigger);
+  expect(screen.getByRole("button", { name: "Log out" })).toBeInTheDocument();
+  await user.keyboard("{Escape}");
+
+  expect(screen.queryByRole("button", { name: "Log out" })).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+test("the product link opens Delibero", () => {
+  writeCredential(stored);
+  renderAt("/");
+
+  expect(screen.getByRole("link", { name: "Delibero" })).toHaveAttribute("href", "/delibero");
 });
