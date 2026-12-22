@@ -4,7 +4,44 @@
 
 **Status:** Process, worker poll loop, control-plane store, the ingest run, the vectorize step, the memory step, the finalize step, the access gate, topic reports, the browser reader, and the Topics HTTP service. Ask and the experimental vote are not built yet. Their behavior stays in the [high-level design](high-level-design.md). This document is where the implementation of that design is recorded, one slice at a time.
 
-Delibero is the cold product. It reads what hot publishes and keeps reports, answers, and votes. Hot keeps accounts, membership, sessions, and media bytes.
+Delibero is the cold product. It builds topic reports from the events hot publishes. Hot keeps accounts, membership, sessions, and media bytes.
+
+## Architecture
+
+The worker reads events from [CEHO](../technical/architecture/low-level-design.md#architecture).
+The Topics reader gets reports from a separate HTTP service. Arrows show the flow of data.
+
+```mermaid
+flowchart TD
+    accTitle: Delibero ingestion, topic reports and reader
+    accDescr: A worker consumes CEHO events, prepares chunks and memories in Qdrant and writes reports to PostgreSQL. The Topics API checks access with CEHO and serves reports, citations and clips.
+
+    bus[["pgmq<br/>CEHO events"]]:::bus --> accept["Delibero worker<br/>Accept and deduplicate"]
+    accept -->|Transcript| vector["Vectorize quote"]
+    vector --> memory["Generate memories"]
+    memory --> finalize["Finalize run"]
+    accept -->|Session event| finalize
+
+    finalize -->|Mark points ready| vectors[("Qdrant<br/>Chunks and memories")]
+    finalize -->|Latest bus ID| db[("Delibero PostgreSQL<br/>Ingest state and reports")]
+    vectors -->|Ready session memories| topics["Topic poller<br/>Router and editors"]
+    topics -->|Updated reports| db
+
+    db -->|Projects and reports| api["Topics HTTP API<br/>Project access check"]
+    vectors -->|Citation evidence| api
+    ceho["CEHO HTTP API"] -->|Access, names, clips| api
+    api -->|Reports, quotes, audio| reader(["Topics reader"])
+
+    classDef bus fill:#d5f5ec,stroke:#167768,color:#104138
+```
+
+For each transcript, the worker marks the chunk and its memories ready in
+Qdrant before updating the project’s latest bus ID in PostgreSQL. After a
+quiet period, the topic poller uses new session memories to update reports.
+
+The Topics API checks current membership with CEHO before reading a project.
+It resolves citations from ready points in Qdrant and requests audio clips
+from CEHO.
 
 ## Why a separate process
 
@@ -71,7 +108,7 @@ The runtime role on `DELIBERO_DATABASE_URL` is expected to hold rights on these 
 
 ## Accepting a bus message
 
-`accept_message` in `delibero.pipeline.accept` is the only writer of a new run. The process does not poll the bus yet. The caller hands over one mapping and the configured tenant. The mapping carries `bus_msg_id`, `event_id`, `event_type`, `tenant_id`, `project_id`, an optional `session_id`, and a `payload` object. Hot publishes `project_id` as the session's `channel_id` in text. Delibero copies that field and does not look it up. The listener reads that mapping. It does not import `ceho.hot` or `ceho.models`, and it does not open a connection of its own, so it cannot reach the producer's database.
+`accept_message` in `delibero.pipeline.accept` is the only writer of a new run. The worker passes the configured tenant and one bus message. The message carries `bus_msg_id`, `event_id`, `event_type`, `tenant_id`, `project_id`, an optional `session_id`, and a `payload` object. Hot publishes `project_id` as the session's `channel_id` in text. Delibero copies that field and does not look it up. The listener reads that mapping. It does not import `ceho.hot` or `ceho.models`, and it does not open a connection of its own, so it cannot reach the producer's database.
 
 `bus_msg_id` has to be an `int`. A bool, a float, or a string is not a run. `event_id`, `event_type`, `project_id`, and `tenant_id` are stored as stripped text. A missing tenant, a blank id, or any tenant other than the configured one writes no project and no run. A project row that already belongs to the other tenant is left as it was.
 
